@@ -4,6 +4,7 @@ import { createApp } from "vue";
 
 import App from "./App.vue";
 import router from "./router";
+import { warmupGameEngine } from "./utils/gameEngine";
 import "@arco-design/web-vue/dist/arco.css";
 import "virtual:uno.css";
 import "./assets/styles/global.scss";
@@ -65,3 +66,7 @@ applyTheme();
 
 // 挂载应用
 app.mount("#app");
+
+// 首屏挂载后再后台预热游戏引擎（4.1MB），不阻塞界面显示。
+// 用到加密功能的地方会 await ensureGameCrypto() 等待其就绪。
+warmupGameEngine();

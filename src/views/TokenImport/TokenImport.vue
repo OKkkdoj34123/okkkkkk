@@ -1414,7 +1414,7 @@ const downloadTokenBin = async (token) => {
   try {
     let sourceBin;
     if (token.combUser) {
-      sourceBin = generateBinFromCombUser(token.combUser, token.serverId);
+      sourceBin = await generateBinFromCombUser(token.combUser, token.serverId);
     } else {
       sourceBin = await getArrayBuffer(token.id);
       if (!sourceBin) sourceBin = await getArrayBuffer(token.name);

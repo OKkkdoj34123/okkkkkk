@@ -149,6 +149,7 @@ import {
   getRoleBinFileName,
 } from "@/utils/binFile";
 import { g_utils } from "@/utils/bonProtocol";
+import { ensureGameCrypto } from "@/utils/gameEngine";
 import { encodeHortorLoginPayload } from "@/utils/hortorMobileLogin";
 import { getServerList, getTokenId, transformToken } from "@/utils/token";
 
@@ -321,11 +322,8 @@ const sendVerificationCode = async () => {
   }
 };
 
-const createGameLoginBuffer = (combUser: unknown) => {
-  const encryptionModule = (window as any).__require?.("13");
-  if (!encryptionModule?.encMsg || !encryptionModule?.lz4XorEncode) {
-    throw new Error("游戏加密模块未加载，不能生成登录凭据");
-  }
+const createGameLoginBuffer = async (combUser: unknown) => {
+  const encryptionModule = await ensureGameCrypto();
   return new Uint8Array(
     encryptionModule.encMsg(
       {
@@ -400,7 +398,7 @@ const loginWithVerificationCode = async () => {
     const data = ensureSuccess(await response.json(), "登录失败");
     if (!data?.combUser) throw new Error("登录响应缺少用户凭据");
     currentCombUser.value = data.combUser;
-    await loadRoles(createGameLoginBuffer(data.combUser));
+    await loadRoles(await createGameLoginBuffer(data.combUser));
     message.success("登录成功，请选择需要添加的角色");
   } catch (error: any) {
     message.error(`登录失败：${error.message || error}`);

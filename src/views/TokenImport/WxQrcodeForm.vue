@@ -160,6 +160,7 @@ import {
   getRoleBinFileName,
 } from "@/utils/binFile";
 import { g_utils } from "@/utils/bonProtocol";
+import { ensureGameCrypto } from "@/utils/gameEngine";
 import { getServerList, getTokenId, transformToken } from "@/utils/token";
 // 定义事件
 const emit = defineEmits(["cancel", "ok"]);
@@ -566,11 +567,7 @@ const getEncryptedData = async (code) => {
   }
   currentCombUser.value = combUser;
 
-  // 这里简化处理，实际应该调用游戏加密模块生成bin
-  // 由于是前端环境，我们模拟生成一个token
-  const dm = (window as any).__require?.("13");
-  if (!dm?.encMsg || !dm?.lz4XorEncode)
-    throw new Error("游戏加密模块未加载，不能生成 bin");
+  const dm = await ensureGameCrypto();
 
   const encryptedBuffer = dm.encMsg(
     {
