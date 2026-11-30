@@ -110,7 +110,7 @@ import { getTokenId, transformToken } from "@/utils/token";
 
 const $emit = defineEmits(["cancel", "ok"]);
 
-const { storeArrayBuffer } = useIndexedDB();
+const { storeArrayBuffer, getArrayBuffer, deleteArrayBuffer } = useIndexedDB();
 
 const cancel = () => {
   roleList.value = [];
@@ -232,15 +232,30 @@ const handleImport = async () => {
     message.error("请先上传bin文件！");
     return;
   }
-  for (const role of roleList.value) {
-    // 提交阶段统一落库 bin：上传时只挂在 role 上，取消不会提前覆盖旧账号数据
-    if (role.binBuffer) {
+  isImporting.value = true;
+  // 提交阶段原子落库：先备份所有旧 bin，再写全部新 bin，任一失败则回滚到旧值，
+  // 全部成功后才更新 token 元数据。避免多角色上传时中途失败造成部分落库不一致。
+  const writtenRoles: Array<{ id: string; oldBin: ArrayBuffer | null }> = [];
+  try {
+    for (const role of roleList.value) {
+      if (!role.binBuffer) continue;
+      const oldBin = await getArrayBuffer(role.id); // 旧账号可能已有 bin，失败时用于恢复
       const saved = await storeArrayBuffer(role.id, role.binBuffer);
-      if (!saved) {
-        message.error(`保存 ${role.name} 的BIN数据到IndexedDB失败`);
-        return;
-      }
+      if (!saved) throw new Error(`保存 ${role.name} 的BIN数据到IndexedDB失败`);
+      writtenRoles.push({ id: role.id, oldBin });
     }
+  } catch (error) {
+    // 回滚：已写入的 id 恢复旧 bin（有则写回、无则删除），保证不留半成品
+    for (const { id, oldBin } of writtenRoles) {
+      if (oldBin) await storeArrayBuffer(id, oldBin);
+      else await deleteArrayBuffer(id);
+    }
+    message.error(error?.message || "保存BIN数据失败，已回滚");
+    isImporting.value = false;
+    return;
+  }
+
+  for (const role of roleList.value) {
     // 不把二进制 binBuffer 塞进 token 元数据（localStorage 持久化会膨胀/失败）
     const record = { ...role };
     delete record.binBuffer;
@@ -257,6 +272,7 @@ const handleImport = async () => {
   console.log("当前Token列表:", tokenStore.gameTokens);
   message.success("Token添加成功");
   roleList.value = [];
+  isImporting.value = false;
   $emit("ok");
 };
 </script>

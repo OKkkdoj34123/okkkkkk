@@ -37,18 +37,23 @@ class RateLimiter {
   }
 
   private async waitForSlot(): Promise<void> {
+    // 滑动窗口预约制：保持"任意 windowMs 内最多 maxRequests 个"的原始语义，
+    // 同时让排队者按各自 slot 依次唤醒（而非旧实现里所有等待者睡同一个
+    // waitTime、到点一起苏醒再竞争），消除惊群与定时器堆积。
+    // requests 存每个请求的占位时间戳（可能是未来的预约时间），始终按升序排列。
     this.cleanOldRequests();
 
     const now = Date.now();
-    // 预约制（平滑限流）：每个请求立即在时间轴上占一个位置，
-    // 位置之间相隔 windowMs/maxRequests，天然错开唤醒时间，
-    // 避免旧实现里所有等待者按同一个 oldestRequest 算出相同 waitTime、
-    // 到点后一起苏醒再次竞争（惊群 + 定时器堆积）。
     let slot = now;
     if (this.requests.length >= this.maxRequests) {
-      const lastSlot = this.requests.reduce((max, t) => Math.max(max, t), now);
-      slot = lastSlot + Math.ceil(this.windowMs / this.maxRequests);
+      // 排到第 (len - maxRequests + 1) 个占位释放的时刻：
+      // 第 26 个等 requests[0]+window，第 27 个等 requests[1]+window ……
+      // 因此每个等待者唤醒时间递增、互不重叠，且窗口内请求总数不超标。
+      const releaseIndex = this.requests.length - this.maxRequests;
+      slot = this.requests[releaseIndex] + this.windowMs;
+      if (slot < now) slot = now; // 时钟漂移/清理后的兜底
     }
+    // 保持升序插入，供后续等待者按顺序计算自己的 slot
     this.requests.push(slot);
 
     const waitTime = slot - now;

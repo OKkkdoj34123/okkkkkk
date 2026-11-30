@@ -216,7 +216,8 @@ export const buildServerListUrl = () =>
 
 /** 解析 serverlist 响应（x 解密 + BON 解码）→ 角色数组 */
 export const parseServerRoles = (arrayBuffer) => {
-  const u8 = new Uint8Array(arrayBuffer);
+  // 复制后再解密：XCrypto.decrypt 会原地 XOR，避免篡改调用方传入的 ArrayBuffer
+  const u8 = new Uint8Array(arrayBuffer).slice();
   const plain = XCrypto.decrypt(u8);
   const raw = bonProtocol.decode(plain);
   // 服务端响应结构可能是 {roles:[]} 或包在 body/data 里，逐个尝试

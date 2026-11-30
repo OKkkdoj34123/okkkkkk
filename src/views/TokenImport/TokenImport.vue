@@ -1026,6 +1026,10 @@ const refreshToken = async (token) => {
   try {
     if (token.importMethod === "url") {
       // 有源URL的token - 从URL重新获取（使用限流）
+      // 旧备份可能存在 importMethod=url 但 sourceUrl 缺失的脏数据，先校验避免 startsWith 抛异常
+      if (!token.sourceUrl) {
+        throw new Error("该Token缺少刷新地址（sourceUrl），请重新导入或手动填写");
+      }
       const data = await scheduleAuthUserRequest(async () => {
         let response;
 

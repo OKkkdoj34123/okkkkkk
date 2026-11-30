@@ -5021,12 +5021,13 @@ const waitForTaskCompletion = (taskId, timeoutMs = 10 * 60 * 1000) =>
     if (!scheduledTaskQueue.has(taskId)) return resolve();
     let settled = false;
     let timer = null;
-    // 兜底：任务若因异常一直未完成，超时后移除监听器并释放 Promise，避免监听器泄漏/永久挂起
+    // 兜底：任务若因异常一直未完成，超时后移除监听器并按失败处理，
+    // 避免监听器泄漏/永久挂起，也避免误报"执行完成"的假成功提示。
     timer = setTimeout(() => {
       if (settled) return;
       settled = true;
       off();
-      resolve();
+      reject(new Error(`等待任务 ${taskId} 完成超时`));
     }, timeoutMs);
     const finish = (fn, value) => {
       if (settled) return;
