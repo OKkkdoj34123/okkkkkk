@@ -4713,7 +4713,8 @@ const startScheduler = () => {
 
         if (shouldRun) {
           // Check if the task was already executed in the last minute to avoid duplicate execution
-          const taskExecutionKey = `${task.id}_${now.getDate()}_${now.getHours()}_${now.getMinutes()}`;
+          // 用完整年月日时分，避免跨月/跨年同日同一时刻被误判为已执行
+          const taskExecutionKey = `${task.id}_${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}_${now.getHours()}_${now.getMinutes()}`;
           const lastExecutionKey = localStorage.getItem(
             `lastTaskExecution_${task.id}`,
           );
@@ -5015,24 +5016,39 @@ const enqueueScheduledTask = (task) =>
   });
 
 /** 等待某个任务（含排队时间）从队列消失，用于手动执行的结果提示 */
-const waitForTaskCompletion = (taskId) =>
+const waitForTaskCompletion = (taskId, timeoutMs = 10 * 60 * 1000) =>
   new Promise((resolve, reject) => {
     if (!scheduledTaskQueue.has(taskId)) return resolve();
+    let settled = false;
+    let timer = null;
+    // 兜底：任务若因异常一直未完成，超时后移除监听器并释放 Promise，避免监听器泄漏/永久挂起
+    timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      off();
+      resolve();
+    }, timeoutMs);
+    const finish = (fn, value) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      off();
+      fn(value);
+    };
     const off = scheduledTaskQueue.onChange((event, detail) => {
       if (
         (event === "completed" || event === "failed" || event === "cleared") &&
         detail?.task?.id === taskId
       ) {
-        off();
-        if (event === "failed") reject(detail.error || new Error("任务执行失败"));
-        else resolve();
+        if (event === "failed")
+          finish(reject, detail.error || new Error("任务执行失败"));
+        else finish(resolve);
         return;
       }
       // 任务被清空时 detail 没有 task，兜底检查
       if (event === "idle" || event === "cleared") {
         if (!scheduledTaskQueue.has(taskId)) {
-          off();
-          resolve();
+          finish(resolve);
         }
       }
     });

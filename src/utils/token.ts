@@ -39,42 +39,36 @@ class RateLimiter {
   private async waitForSlot(): Promise<void> {
     this.cleanOldRequests();
 
-    if (this.requests.length < this.maxRequests) {
-      this.requests.push(Date.now());
-      return;
+    const now = Date.now();
+    // 预约制（平滑限流）：每个请求立即在时间轴上占一个位置，
+    // 位置之间相隔 windowMs/maxRequests，天然错开唤醒时间，
+    // 避免旧实现里所有等待者按同一个 oldestRequest 算出相同 waitTime、
+    // 到点后一起苏醒再次竞争（惊群 + 定时器堆积）。
+    let slot = now;
+    if (this.requests.length >= this.maxRequests) {
+      const lastSlot = this.requests.reduce((max, t) => Math.max(max, t), now);
+      slot = lastSlot + Math.ceil(this.windowMs / this.maxRequests);
     }
+    this.requests.push(slot);
 
-    const oldestRequest = this.requests[0];
-    const waitTime = oldestRequest + this.windowMs - Date.now();
-
+    const waitTime = slot - now;
     if (waitTime > 0) {
-      // 每秒更新一次剩余时间
-      const updateInterval = 1000;
-      const totalWaitTime = waitTime + 100;
-      const startTime = Date.now();
-
       const updateCallback = () => {
         if (this.onWaitCallback) {
-          const elapsed = Date.now() - startTime;
-          const remaining = Math.max(0, totalWaitTime - elapsed);
+          const remaining = Math.max(0, slot - Date.now());
           this.onWaitCallback(remaining, this.queueSize);
         }
       };
 
-      // 初始通知
       updateCallback();
-
-      // 设置定时更新
-      const intervalId = setInterval(updateCallback, updateInterval);
-
+      const intervalId = setInterval(updateCallback, 1000);
       try {
-        await new Promise((resolve) => setTimeout(resolve, totalWaitTime));
+        await new Promise((resolve) => setTimeout(resolve, waitTime + 20));
       } finally {
         clearInterval(intervalId);
+        updateCallback();
       }
     }
-
-    return this.waitForSlot();
   }
 
   async schedule<T>(fn: () => Promise<T>): Promise<T> {

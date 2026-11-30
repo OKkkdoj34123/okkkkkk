@@ -92,7 +92,7 @@ export const buildQrPageUrl = (workerUrl) => {
 
 /**
  * 从微信登录页 HTML 里解析二维码图片地址与 uuid。
- * @returns {{qrUrl:string, uuid:string}|null}
+ * @returns {{qrUrl:string, uuid:string}|null} 解析成功返回地址与 uuid，否则返回 null
  */
 export const parseQrPage = (html) => {
   if (!html) return null;
@@ -105,7 +105,9 @@ export const parseQrPage = (html) => {
   }
   if (!qrUrl) return null;
   qrUrl = qrUrl.replace(/&amp;/g, "&");
-  const uuid = qrUrl.split("/").pop().split("?")[0];
+  // 从路径里稳健提取 uuid：兼容末尾斜杠、查询参数、以及标准 /connect/qrcode/<uuid> 形式
+  const uuidMatch = qrUrl.match(/\/qrcode\/([^/?#]+)/);
+  const uuid = uuidMatch?.[1] || qrUrl.split("/").filter(Boolean).pop()?.split("?")[0]?.split("#")[0] || "";
   return { qrUrl, uuid };
 };
 
@@ -130,7 +132,7 @@ export const SCAN_STATE = {
 
 /**
  * 解析扫码状态长轮询响应。
- * @returns {{state:string, code?:string, nickname?:string}}
+ * @returns {{state:string, code?:string, nickname?:string}} 规范化后的扫码状态
  */
 export const parseScanStatus = (text) => {
   if (!text) return { state: SCAN_STATE.WAITING };

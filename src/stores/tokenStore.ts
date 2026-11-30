@@ -285,8 +285,9 @@ export const useTokenStore = defineStore("tokens", () => {
     }
 
     // 如果删除的是当前选中token，清除选中状态
+    // selectedTokenId 用空字符串作为"未选中"哨兵值（定义默认 ""），保持类型一致
     if (selectedTokenId.value === tokenId) {
-      selectedTokenId.value = null;
+      selectedTokenId.value = "";
     }
 
     // 同时删除IndexedDB中的数据
@@ -1250,13 +1251,50 @@ export const useTokenStore = defineStore("tokens", () => {
     };
   };
 
+  // 把任意版本的备份 token 规范化为当前 TokenData 结构，防止旧备份缺字段导致运行时报错
+  const normalizeImportedToken = (raw: any, index: number): TokenData | null => {
+    if (!raw || typeof raw !== "object") return null;
+    const token = typeof raw.token === "string" ? raw.token : "";
+    if (!token) return null; // token 是必需字段，缺失则跳过该条
+    const validMethods = [
+      "manual", "bin", "url", "wxQrcode", "mobile", "wxForceLogout",
+    ];
+    return {
+      ...raw,
+      id: typeof raw.id === "string" && raw.id ? raw.id : `imported-${Date.now()}-${index}`,
+      name: typeof raw.name === "string" && raw.name ? raw.name : `导入账号${index + 1}`,
+      token,
+      wsUrl: raw.wsUrl ?? null,
+      server: typeof raw.server === "string" ? raw.server : "",
+      importMethod: validMethods.includes(raw.importMethod) ? raw.importMethod : "manual",
+    };
+  };
+
   const importTokens = (data: any) => {
     try {
-      if (data.tokens && Array.isArray(data.tokens)) {
-        gameTokens.value = data.tokens;
+      if (data?.tokens && Array.isArray(data.tokens)) {
+        // 版本校验：未知的高版本拒绝导入，避免用旧代码打开新备份造成数据损坏
+        const version = typeof data.version === "string" ? data.version : "1.0";
+        const major = Number.parseInt(version.split(".")[0], 10);
+        if (!Number.isNaN(major) && major > 2) {
+          return {
+            success: false,
+            message: `备份版本 ${version} 高于当前支持的版本（2.0），请升级后再导入`,
+          };
+        }
+
+        const normalized = data.tokens
+          .map((t: any, i: number) => normalizeImportedToken(t, i))
+          .filter((t: TokenData | null): t is TokenData => t !== null);
+
+        if (normalized.length === 0) {
+          return { success: false, message: "导入数据中没有有效的Token" };
+        }
+        gameTokens.value = normalized;
+        const skipped = data.tokens.length - normalized.length;
         return {
           success: true,
-          message: `成功导入 ${data.tokens.length} 个Token`,
+          message: `成功导入 ${normalized.length} 个Token${skipped > 0 ? `，跳过 ${skipped} 个无效项` : ""}`,
         };
       } else {
         return { success: false, message: "导入数据格式错误" };
@@ -1273,7 +1311,7 @@ export const useTokenStore = defineStore("tokens", () => {
     });
 
     gameTokens.value = [];
-    selectedTokenId.value = null;
+    selectedTokenId.value = "";
 
     // 清空IndexedDB
     await clearAll();
@@ -1363,10 +1401,17 @@ export const useTokenStore = defineStore("tokens", () => {
   };
 
   // 连接监控和清理
+  // 保存定时器句柄，保证 startMonitoring 幂等：Dashboard / TokenImport 都会调用
+  // initTokenStore，重复启动会累积多个定时器，这里先清理旧的再启动。
+  let monitorTimer: ReturnType<typeof setInterval> | null = null;
   const connectionMonitor = {
     // 定期检查连接状态
     startMonitoring: () => {
-      setInterval(() => {
+      if (monitorTimer) {
+        clearInterval(monitorTimer);
+        monitorTimer = null;
+      }
+      monitorTimer = setInterval(() => {
         const now = Date.now();
 
         // 检查连接超时（超过30秒未活动）
@@ -1462,11 +1507,26 @@ export const useTokenStore = defineStore("tokens", () => {
 
       wsLogger.info("强制清理完成");
     },
+
+    // 停止监控定时器（避免重复初始化累积、便于清理）
+    stopMonitoring: () => {
+      if (monitorTimer) {
+        clearInterval(monitorTimer);
+        monitorTimer = null;
+        wsLogger.info("连接监控已停止");
+      }
+    },
   };
 
   // 监听localStorage变化（跨标签页通信）
+  // 幂等：initTokenStore 会被多个组件调用，避免重复注册 storage 监听器
+  let crossTabHandler: ((event: StorageEvent) => void) | null = null;
   const setupCrossTabListener = () => {
-    window.addEventListener("storage", (event) => {
+    if (crossTabHandler) {
+      window.removeEventListener("storage", crossTabHandler);
+      crossTabHandler = null;
+    }
+    crossTabHandler = (event) => {
       if (event.key?.startsWith("ws_connection_")) {
         const tokenId = event.key.replace("ws_connection_", "");
         wsLogger.debug(
@@ -1495,7 +1555,8 @@ export const useTokenStore = defineStore("tokens", () => {
           }
         }
       }
-    });
+    };
+    window.addEventListener("storage", crossTabHandler);
   };
 
   // 初始化

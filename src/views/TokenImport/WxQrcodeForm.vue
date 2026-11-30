@@ -360,8 +360,12 @@ const tryGetWeixinQR = async () => {
       throw new Error("未找到二维码图片地址");
     }
 
-    // 解析 uuid
-    qrcodeUUID.value = qrUrl.split("/").pop().split("?")[0];
+    // 解析 uuid：兼容末尾斜杠、查询参数、标准 /connect/qrcode/<uuid> 形式
+    const uuidMatch = qrUrl.match(/\/qrcode\/([^/?#]+)/);
+    qrcodeUUID.value =
+      uuidMatch?.[1] ||
+      qrUrl.split("/").filter(Boolean).pop()?.split("?")[0]?.split("#")[0] ||
+      null;
     qrcodeUrl.value = qrUrl;
 
     // 更新状态
@@ -380,10 +384,13 @@ const tryGetWeixinQR = async () => {
 /**
  * 开始轮询扫码状态
  */
+// in-flight 保护：网络慢时避免并发轮询堆积（见 checkScanStatus）
+let scanInFlight = false;
 const startScanMonitoring = () => {
   if (isScanning.value) return;
 
   isScanning.value = true;
+  scanInFlight = false;
   startTime.value = Date.now();
 
   scanInterval.value = setInterval(() => {
@@ -393,8 +400,12 @@ const startScanMonitoring = () => {
 
 /**
  * 检查扫码状态
+ * 加 in-flight 保护：网络慢（xhr 5s 超时）时上一个请求未返回就不再发起下一个，
+ * 避免请求堆积、结果乱序导致重复登录或状态错乱。
  */
 const checkScanStatus = async () => {
+  if (scanInFlight) return;
+  scanInFlight = true;
   try {
     if (!qrcodeUUID.value) return;
 
@@ -466,6 +477,8 @@ const checkScanStatus = async () => {
     }
   } catch (err) {
     console.error("扫码状态检查失败:", err);
+  } finally {
+    scanInFlight = false;
   }
 };
 

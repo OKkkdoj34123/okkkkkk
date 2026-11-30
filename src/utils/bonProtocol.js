@@ -844,7 +844,9 @@ export function encode(obj, enc) {
 /** 对外：parse（解密 → bon.decode → ProtoMsg） */
 export function parse(buf, enc, isLegion = false) {
   if (!isLegion) {
-    const u8 = new Uint8Array(buf);
+    // 复制字节再解密：enc.decrypt 会原地修改（e[n] ^= t），
+    // 直接 new Uint8Array(ArrayBuffer) 会与调用方共享内存、篡改原始数据。
+    const u8 = new Uint8Array(buf).slice();
     const plain = enc.decrypt(u8);
     const raw = bon.decode(plain);
     return new ProtoMsg(raw);
@@ -855,7 +857,7 @@ export function parse(buf, enc, isLegion = false) {
 
 /** 对外：parse（解密 → bon.decode → ProtoMsg） 返回的消息体是盐场版本的消息体*/
 function parseLegion(buf, enc) {
-  const u8 = new Uint8Array(buf);
+  const u8 = new Uint8Array(buf).slice();
   const plain = enc.decrypt(u8);
   const raw = bon.decode(plain);
   return new ProtoMsgLegion(raw);

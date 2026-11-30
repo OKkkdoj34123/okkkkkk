@@ -137,6 +137,7 @@ const roleList = ref<
     accountKey?: string | null;
     roleId?: string | null;
     roleIndex?: string | null;
+    binBuffer?: ArrayBuffer;
   }>
 >([]);
 
@@ -165,64 +166,63 @@ const initName = (fileName: string) => {
 };
 
 const uploadBin = (binFile: File) => {
+  // 必须 await 文件读取完成，否则 PQueue 的 concurrency:1 形同虚设，
+  // 多文件上传时 onload 回调乱序会导致角色/token 配错。
   tQueue.add(async () => {
     console.log("上传文件数据:", binFile);
     const roleMeta = initName(binFile.name) as any;
-    const reader = new FileReader();
-    reader.onload = async (e) => {
-      const userToken = e.target?.result as ArrayBuffer;
-      // console.log('转换Token:', userToken);
-      const contentId = getTokenId(userToken);
-      const roleToken = await transformToken(userToken);
-      const roleName = roleMeta.roleName || binFile.name.split(".")?.[0] || "";
+    const userToken = await new Promise<ArrayBuffer>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = (e) => resolve(e.target?.result as ArrayBuffer);
+      reader.onerror = () => reject(new Error("读取文件失败"));
+      reader.readAsArrayBuffer(binFile);
+    }).catch((err) => {
+      message.error(err?.message || "读取文件失败，请重试");
+      return null;
+    });
+    if (!userToken) return;
 
-      // 用文件名里的稳定角色标识（服务器+角色ID）查找已有账号：
-      // 命中则复用旧 id，让定时任务/分组/账号设置里的引用继续有效；
-      // 未命中才用 bin 内容 MD5 作为新 id。
-      const accountKey = buildAccountKey(roleMeta.server, roleMeta.roleId);
-      const existingToken = tokenStore.findTokenByAccountKey(
-        accountKey,
-        roleMeta.roleId || null,
-        `${roleMeta.server}${roleMeta.roleIndex}` || roleMeta.server || "",
-        roleName,
+    const contentId = getTokenId(userToken);
+    const roleToken = await transformToken(userToken);
+    const roleName = roleMeta.roleName || binFile.name.split(".")?.[0] || "";
+
+    // 用文件名里的稳定角色标识（服务器+角色ID）查找已有账号：
+    // 命中则复用旧 id，让定时任务/分组/账号设置里的引用继续有效；
+    // 未命中才用 bin 内容 MD5 作为新 id。
+    const accountKey = buildAccountKey(roleMeta.server, roleMeta.roleId);
+    const existingToken = tokenStore.findTokenByAccountKey(
+      accountKey,
+      roleMeta.roleId || null,
+      `${roleMeta.server}${roleMeta.roleIndex}` || roleMeta.server || "",
+      roleName,
+    );
+    const tokenId = existingToken?.id || contentId;
+
+    // 把新 bin 挂到 role 上，提交阶段统一落库；取消时不会提前覆盖旧账号的 bin
+    // 上传列表中发现已存在的重复名称，提示消息
+    if (roleList.value.some((role) => role.id === tokenId)) {
+      message.error("上传列表中已存在同名角色! ");
+      return;
+    }
+    if (existingToken) {
+      message.warning(
+        `识别到已有角色"${roleName}"，导入后将更新该账号（定时任务等设置保持不变）`,
       );
-      const tokenId = existingToken?.id || contentId;
-
-      // 把新 bin 存到（可能复用的）id 下，刷新时即可读取到最新数据
-      const saved = await storeArrayBuffer(tokenId, userToken);
-      if (!saved) {
-        message.error("保存BIN数据到IndexedDB失败");
-        return;
-      }
-
-      // 上传列表中发现已存在的重复名称，提示消息
-      if (roleList.value.some((role) => role.id === tokenId)) {
-        message.error("上传列表中已存在同名角色! ");
-        return;
-      }
-      if (existingToken) {
-        message.warning(
-          `识别到已有角色"${roleName}"，导入后将更新该账号（定时任务等设置保持不变）`,
-        );
-      } else {
-        message.success("Token读取成功，请检查角色名称等信息后提交");
-      }
-      roleList.value.push({
-        id: tokenId,
-        token: roleToken,
-        name: roleName,
-        server: `${roleMeta.server}${roleMeta.roleIndex}` || "",
-        wsUrl: importForm.wsUrl || existingToken?.wsUrl || "",
-        importMethod: "bin",
-        accountKey,
-        roleId: roleMeta.roleId || existingToken?.roleId || null,
-        roleIndex: roleMeta.roleIndex || existingToken?.roleIndex || null,
-      });
-    };
-    reader.onerror = () => {
-      message.error("读取文件失败，请重试");
-    };
-    reader.readAsArrayBuffer(binFile);
+    } else {
+      message.success("Token读取成功，请检查角色名称等信息后提交");
+    }
+    roleList.value.push({
+      id: tokenId,
+      token: roleToken,
+      name: roleName,
+      server: `${roleMeta.server}${roleMeta.roleIndex}` || "",
+      wsUrl: importForm.wsUrl || existingToken?.wsUrl || "",
+      importMethod: "bin",
+      accountKey,
+      roleId: roleMeta.roleId || existingToken?.roleId || null,
+      roleIndex: roleMeta.roleIndex || existingToken?.roleIndex || null,
+      binBuffer: userToken,
+    });
   });
   return false; // 阻止自动上传
 };
@@ -232,21 +232,28 @@ const handleImport = async () => {
     message.error("请先上传bin文件！");
     return;
   }
-  roleList.value.forEach((role) => {
+  for (const role of roleList.value) {
+    // 提交阶段统一落库 bin：上传时只挂在 role 上，取消不会提前覆盖旧账号数据
+    if (role.binBuffer) {
+      const saved = await storeArrayBuffer(role.id, role.binBuffer);
+      if (!saved) {
+        message.error(`保存 ${role.name} 的BIN数据到IndexedDB失败`);
+        return;
+      }
+    }
+    // 不把二进制 binBuffer 塞进 token 元数据（localStorage 持久化会膨胀/失败）
+    const record = { ...role };
+    delete record.binBuffer;
     // tokenStore.gameTokens中发现已存在的重复名称，则移出token后重新添加
     const gameToken = tokenStore.gameTokens.find((t) => t.id === role.id);
     if (gameToken) {
       // 同一角色更新：保留原 id，定时任务/分组/账号设置引用不变
       console.log("更新同名token:", gameToken);
-      tokenStore.updateToken(gameToken.id, {
-        ...role,
-      });
+      tokenStore.updateToken(gameToken.id, record);
     } else {
-      tokenStore.addToken({
-        ...role,
-      });
+      tokenStore.addToken(record);
     }
-  });
+  }
   console.log("当前Token列表:", tokenStore.gameTokens);
   message.success("Token添加成功");
   roleList.value = [];

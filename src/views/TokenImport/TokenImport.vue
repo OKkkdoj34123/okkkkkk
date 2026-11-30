@@ -1155,13 +1155,16 @@ const refreshToken = async (token) => {
     }
 
     // 如果当前token有连接，需要重新连接
+    // 注意：updateToken 会生成新对象替换数组元素，闭包里的 token 是旧引用，
+    // 其 .token 字段不会更新，所以这里必须从 store 重读最新值，否则会用旧 token 重连。
     if (tokenStore.getWebSocketStatus(token.id) === "connected") {
       tokenStore.closeWebSocketConnection(token.id);
+      const latest = tokenStore.gameTokens.find((t) => t.id === token.id);
       setTimeout(() => {
         tokenStore.createWebSocketConnection(
           token.id,
-          token.token,
-          token.wsUrl,
+          latest?.token ?? token.token,
+          latest?.wsUrl ?? token.wsUrl,
         );
       }, 500);
     }
@@ -1172,6 +1175,10 @@ const refreshToken = async (token) => {
     refreshingTokens.value.delete(token.id);
     // 关闭限流等待提示
     rateLimitWaiting.value = false;
+    if (rateLimitTimer) {
+      clearTimeout(rateLimitTimer);
+      rateLimitTimer = null;
+    }
   }
 };
 
@@ -1547,6 +1554,10 @@ const refreshAllTokens = async () => {
 
         // 关闭限流等待提示
         rateLimitWaiting.value = false;
+        if (rateLimitTimer) {
+          clearTimeout(rateLimitTimer);
+          rateLimitTimer = null;
+        }
 
         // 显示结果
         if (failCount === 0) {
@@ -2139,9 +2150,21 @@ const handleUrlParams = async () => {
 watch(() => [props.token, props.api], handleUrlParams, { immediate: false });
 
 // 限流等待事件处理
+// 限流回调只有"等待中"事件、没有"结束"事件，若只靠 refreshToken 的 finally 关闭，
+// 在其他触发限流的路径（如导入时 transformToken）会残留死 UI。这里加超时兜底自动关闭。
+let rateLimitTimer = null;
+const scheduleRateLimitHide = (waitSeconds) => {
+  if (rateLimitTimer) clearTimeout(rateLimitTimer);
+  // 多留 1 秒缓冲，确保最后一个等待者也已恢复
+  rateLimitTimer = setTimeout(() => {
+    rateLimitWaiting.value = false;
+    rateLimitTimer = null;
+  }, Math.max(1, waitSeconds + 1) * 1000);
+};
 const handleRateLimitWaiting = (data) => {
   rateLimitWaiting.value = true;
   rateLimitMessage.value = `Token刷新限流等待中，预计等待 ${data.waitSeconds} 秒（队列: ${data.queueSize}）`;
+  scheduleRateLimitHide(data.waitSeconds || 1);
 };
 
 // 生命周期
@@ -2163,6 +2186,11 @@ onMounted(async () => {
 onUnmounted(() => {
   // 移除限流等待事件监听
   $emit.off("token:refresh:waiting", handleRateLimitWaiting);
+  // 清理限流提示的兜底定时器
+  if (rateLimitTimer) {
+    clearTimeout(rateLimitTimer);
+    rateLimitTimer = null;
+  }
 });
 </script>
 
