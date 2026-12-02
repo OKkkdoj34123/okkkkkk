@@ -1,5 +1,6 @@
 import {
   buildAccountKey,
+  decodeGameServerId,
   findMatchingToken,
   parseBinFileName,
 } from "./accountIdentity.js";
@@ -32,18 +33,7 @@ export const encodeLoginBin = (loginData) => {
  * 规则来自 demoqr / wechatForceLogout：>=2,000,000 为 2 号位，>=1,000,000 为 1 号位，
  * 区服号 = 剩余值 - 27。
  */
-export const decodeServerId = (serverId) => {
-  let sid = Number(serverId);
-  let roleIndex = 0;
-  if (sid >= 2000000) {
-    roleIndex = 2;
-    sid -= 2000000;
-  } else if (sid >= 1000000) {
-    roleIndex = 1;
-    sid -= 1000000;
-  }
-  return { serverNum: sid - 27, roleIndex };
-};
+export const decodeServerId = (serverId) => decodeGameServerId(serverId);
 
 /** 合成 bin 文件名（不落盘，仅用于复用现有文件名身份解析） */
 export const buildBinFileName = (roleInfo) => {
@@ -58,18 +48,22 @@ export const buildBinFileName = (roleInfo) => {
  * @param {object} roleInfo 角色 { serverId, roleId, name }
  * @param {object} combUser 扫码登录得到的 combUser（bin info 字段）
  * @param {Array<object>} tokens 现有账号列表
- * @returns {{success:boolean, plan?:object, error?:string}}
+ * @returns {{success:boolean, plan?:object, error?:string}} 构造结果
  */
 export const buildRoleImportPlan = (roleInfo, combUser, tokens = []) => {
   try {
-    if (!roleInfo || roleInfo.serverId === undefined || roleInfo.serverId === null)
+    if (
+      !roleInfo ||
+      roleInfo.serverId === undefined ||
+      roleInfo.serverId === null
+    )
       return { success: false, error: "缺少 serverId" };
-    if (!roleInfo.roleId)
-      return { success: false, error: "缺少角色ID" };
+    if (!roleInfo.roleId) return { success: false, error: "缺少角色ID" };
 
     const fileName = buildBinFileName(roleInfo);
     const meta = parseBinFileName(fileName);
-    if (!meta) return { success: false, error: `无法解析角色身份: ${  fileName}` };
+    if (!meta)
+      return { success: false, error: `无法解析角色身份: ${fileName}` };
 
     const accountKey = buildAccountKey(meta.server, meta.roleId);
     const serverLabel = `${meta.server}${meta.roleIndex}` || meta.server;
@@ -122,7 +116,7 @@ export const buildRoleImportPlan = (roleInfo, combUser, tokens = []) => {
  * @param {Array<object>} roles 选中的角色列表
  * @param {object} combUser 扫码登录凭证
  * @param {Array<object>} tokens 现有账号
- * @returns {{plans:Array<object>, failures:Array<object>}}
+ * @returns {{plans:Array<object>, failures:Array<object>}} 批量构造结果
  */
 export const buildBatchImportPlans = (roles, combUser, tokens = []) => {
   const plans = [];

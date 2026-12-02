@@ -103,10 +103,11 @@ import {
 } from "@/utils/binFile";
 import { g_utils } from "@/utils/bonProtocol";
 import { getServerList, getTokenId, transformToken } from "@/utils/token";
+import { buildWxQrRolePlan } from "@/utils/wxQrRoleIdentity";
 
 const $emit = defineEmits(["cancel", "ok"]);
 
-const { storeArrayBuffer } = useIndexedDB();
+const { storeArrayBuffer, deleteArrayBuffer } = useIndexedDB();
 
 const cancel = () => {
   roleList.value = [];
@@ -137,6 +138,8 @@ const roleList = ref<
     roleIndex?: number;
     wsUrl: string;
     importMethod: string;
+    accountKey?: string | null;
+    isUpdate?: boolean;
   }>
 >([]);
 const serverListData = ref<any[]>([]);
@@ -170,33 +173,27 @@ const addSelectedRole = async (roleInfo: any) => {
 
   try {
     const newBinBuffer = buildRoleBin(originalBinData.value, roleInfo.serverId);
-    const tokenId = getTokenId(newBinBuffer);
+    const contentId = getTokenId(newBinBuffer);
     const roleToken = await transformToken(newBinBuffer);
     const roleName = roleInfo.name || `角色_${roleInfo.roleId}`;
 
-    // 刷新indexDB数据库token数据 (保存原始bin)
+    // 与其他导入入口共用稳定身份规则：命中旧账号复用其 id 并覆盖 bin。
+    const plan = buildWxQrRolePlan(roleInfo, contentId, tokenStore.gameTokens);
+    const tokenId = plan.id;
+    const { roleIndex, server, accountKey, isUpdate } = plan;
+
+    // 刷新indexDB数据库token数据 (保存原始bin到复用 id 下)
     const saved = await storeArrayBuffer(tokenId, newBinBuffer);
     if (!saved) {
       throw new Error("保存BIN数据到IndexedDB失败，请检查浏览器存储空间或权限");
     }
-
-    let sid = Number(roleInfo.serverId);
-    let roleIndex = 0;
-    if (sid >= 2000000) {
-      roleIndex = 2;
-      sid -= 2000000;
-    } else if (sid >= 1000000) {
-      roleIndex = 1;
-      sid -= 1000000;
-    }
-    const serverNum = sid - 27;
 
     const template = importForm.nameTemplate || "{name}-{index}-{id}";
     const finalName = template
       .replace(/\{name\}/g, () => roleName)
       .replace(/\{index\}/g, () => String(roleIndex))
       .replace(/\{id\}/g, () => String(roleInfo.roleId))
-      .replace(/\{server\}/g, () => `${String(serverNum)}服`);
+      .replace(/\{server\}/g, () => server);
 
     // 检查是否已存在相同配置 (根据角色名称和roleId)
     const exists = roleList.value.some(
@@ -213,13 +210,21 @@ const addSelectedRole = async (roleInfo: any) => {
       roleId: roleInfo.roleId,
       token: roleToken,
       name: finalName,
-      server: `${String(serverNum)}服`,
+      server,
       roleIndex,
-      wsUrl: importForm.wsUrl || "",
+      wsUrl: importForm.wsUrl || plan.wsUrl || "",
       importMethod: "bin",
+      accountKey,
+      isUpdate,
     });
 
-    message.success(`已添加角色: ${finalName}`);
+    if (isUpdate) {
+      message.warning(
+        `识别到已有角色「${finalName}」，导入后将更新该账号（定时任务等设置保持不变）`,
+      );
+    } else {
+      message.success(`已添加角色: ${finalName}`);
+    }
   } catch (e: any) {
     console.error("添加角色失败", e);
     message.error(`添加角色失败: ${e.message}`);
@@ -284,23 +289,34 @@ const handleImport = async () => {
     message.error("请先上传bin文件！");
     return;
   }
-  roleList.value.forEach((role) => {
-    // tokenStore.gameTokens中发现已存在的重复名称，则移出token后重新添加
-    const gameToken = tokenStore.gameTokens.find((t) => t.id === role.id);
-    if (gameToken) {
-      console.log("移除同名token:", gameToken);
-      // tokenStore.removeToken(gameToken.id);
-      tokenStore.updateToken(gameToken.id, {
-        ...role,
-      });
-    } else {
-      tokenStore.addToken({
-        ...role,
-      });
+  let updated = 0;
+  let created = 0;
+  const failed: string[] = [];
+  for (const role of roleList.value) {
+    const record = { ...role };
+    delete record.isUpdate; // 仅用于 UI 提示，不落库
+    const gameToken = tokenStore.gameTokens.find((t) => t.id === record.id);
+    try {
+      if (gameToken) {
+        tokenStore.updateToken(record.id, record);
+        updated++;
+      } else {
+        tokenStore.addToken(record);
+        created++;
+      }
+    } catch (e) {
+      // localStorage 落库失败：回滚刚写入的 bin，避免留下孤儿数据
+      await deleteArrayBuffer(record.id);
+      failed.push(record.name);
     }
-  });
+  }
   console.log("当前Token列表:", tokenStore.gameTokens);
-  message.success("Token添加成功");
+  const summary = `Token导入完成：更新 ${updated} 个，新增 ${created} 个`;
+  if (failed.length)
+    message.warning(
+      `${summary}，失败 ${failed.length} 个（${failed.join("、")}）`,
+    );
+  else message.success(summary);
   roleList.value = [];
   $emit("ok");
 };

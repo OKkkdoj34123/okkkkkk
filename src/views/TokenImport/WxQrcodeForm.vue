@@ -170,7 +170,7 @@ import { buildWxQrRolePlan } from "@/utils/wxQrRoleIdentity";
 // 定义事件
 const emit = defineEmits(["cancel", "ok"]);
 const tokenStore = useTokenStore();
-const { storeArrayBuffer } = useIndexedDB();
+const { storeArrayBuffer, deleteArrayBuffer } = useIndexedDB();
 
 const message = useMessage();
 const isImporting = ref(false);
@@ -256,7 +256,12 @@ const addSelectedRole = async (roleInfo: any) => {
 
     // 刷新indexDB数据库token数据 (保存原始bin到复用 id 下)
     if (!saveCombUser.value) {
-      await storeArrayBuffer(tokenId, newBinBuffer);
+      const saved = await storeArrayBuffer(tokenId, newBinBuffer);
+      if (!saved) {
+        throw new Error(
+          "保存BIN数据到IndexedDB失败，请检查浏览器存储空间或权限",
+        );
+      }
     }
 
     const template = importForm.nameTemplate || "{name}-{index}-{id}";
@@ -749,22 +754,34 @@ const handleImport = async () => {
   }
   let updated = 0;
   let created = 0;
-  roleList.value.forEach((role) => {
+  const failed: string[] = [];
+  for (const role of roleList.value) {
     const record = { ...role };
     delete record.isUpdate; // 仅用于 UI 提示，不落库
     // 身份决策阶段已把「已有账号」的 id 复用为旧 id：命中则更新同一条记录
     // （remark/分组/定时任务等引用保持不变），否则按 bin 内容 id 新增账号。
     const gameToken = tokenStore.gameTokens.find((t) => t.id === record.id);
-    if (gameToken) {
-      tokenStore.updateToken(record.id, record);
-      updated++;
-    } else {
-      tokenStore.addToken(record);
-      created++;
+    try {
+      if (gameToken) {
+        tokenStore.updateToken(record.id, record);
+        updated++;
+      } else {
+        tokenStore.addToken(record);
+        created++;
+      }
+    } catch (e) {
+      // localStorage 落库失败：回滚刚写入的 bin，避免留下孤儿数据
+      await deleteArrayBuffer(record.id);
+      failed.push(record.name);
     }
-  });
+  }
   console.log("当前Token列表:", tokenStore.gameTokens);
-  message.success(`Token导入完成：更新 ${updated} 个，新增 ${created} 个`);
+  const summary = `Token导入完成：更新 ${updated} 个，新增 ${created} 个`;
+  if (failed.length)
+    message.warning(
+      `${summary}，失败 ${failed.length} 个（${failed.join("、")}）`,
+    );
+  else message.success(summary);
   roleList.value = [];
   emit("ok");
 };

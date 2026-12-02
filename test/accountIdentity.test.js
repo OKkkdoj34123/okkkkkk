@@ -2,17 +2,21 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   buildAccountKey,
+  decodeGameServerId,
   findMatchingToken,
   parseBinFileName,
 } from "../src/utils/accountIdentity.js";
 
 test("parseBinFileName extracts stable role metadata from a game export", () => {
-  assert.deepEqual(parseBinFileName("bin-无尽海域服-1-123456789-二阶导数4.bin"), {
-    server: "无尽海域",
-    roleIndex: "1",
-    roleId: "123456789",
-    roleName: "二阶导数4",
-  });
+  assert.deepEqual(
+    parseBinFileName("bin-无尽海域服-1-123456789-二阶导数4.bin"),
+    {
+      server: "无尽海域",
+      roleIndex: "1",
+      roleId: "123456789",
+      roleName: "二阶导数4",
+    },
+  );
 });
 
 test("parseBinFileName rejects unsupported file names", () => {
@@ -119,6 +123,45 @@ test("re-import matches legacy account regardless of (1)/(2) suffix in file name
 test("real game file names from the same role share one stable account key", () => {
   const a = parseBinFileName("bin-16641服-1-440494772-散列算法(2).bin");
   const b = parseBinFileName("bin-16641服-1-440494772-散列算法(1).bin");
-  assert.equal(buildAccountKey(a.server, a.roleId), buildAccountKey(b.server, b.roleId));
+  assert.equal(
+    buildAccountKey(a.server, a.roleId),
+    buildAccountKey(b.server, b.roleId),
+  );
   assert.equal(buildAccountKey(a.server, a.roleId), "16641:440494772");
+});
+
+test("decodeGameServerId is shared across import paths", () => {
+  assert.deepEqual(decodeGameServerId(180), { serverNum: 153, roleIndex: 0 });
+  assert.deepEqual(decodeGameServerId(1000180), {
+    serverNum: 153,
+    roleIndex: 1,
+  });
+  assert.deepEqual(decodeGameServerId(2000180), {
+    serverNum: 153,
+    roleIndex: 2,
+  });
+});
+
+test("custom name template suffix still matches a legacy account by name", () => {
+  // 老账号显示名 "测试角色"，新导入用了 {name}-{index}-{id} 模板
+  const legacy = {
+    id: "legacy-id",
+    name: "测试角色",
+    server: "153服",
+    // 故意不设 accountKey/roleId，只能靠 name+server 回退
+  };
+  const found = findMatchingToken([legacy], {
+    name: "测试角色-0-1234567",
+    server: "153服",
+  });
+  assert.equal(found, legacy);
+});
+
+test("custom name template with server tag also matches", () => {
+  const legacy = { id: "legacy-id", name: "测试角色", server: "153服" };
+  const found = findMatchingToken([legacy], {
+    name: "测试角色-153服-0-1234567",
+    server: "153服",
+  });
+  assert.equal(found, legacy);
 });

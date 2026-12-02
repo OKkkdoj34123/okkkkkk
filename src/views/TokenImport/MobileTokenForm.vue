@@ -151,11 +151,12 @@ import {
 import { g_utils } from "@/utils/bonProtocol";
 import { encodeHortorLoginPayload } from "@/utils/hortorMobileLogin";
 import { getServerList, getTokenId, transformToken } from "@/utils/token";
+import { buildWxQrRolePlan } from "@/utils/wxQrRoleIdentity";
 
 const emit = defineEmits(["cancel", "ok"]);
 const message = useMessage();
 const tokenStore = useTokenStore();
-const { storeArrayBuffer } = useIndexedDB();
+const { storeArrayBuffer, deleteArrayBuffer } = useIndexedDB();
 
 const HORTOR_PROXY_PREFIX = "/api/hortor";
 const HORTOR_UCENTER_PROXY_PREFIX = "/api/hortor-ucenter";
@@ -187,6 +188,8 @@ interface PendingRole {
   importMethod: "mobile";
   serverId: string | number;
   combUser?: Record<string, unknown>;
+  accountKey?: string | null;
+  isUpdate?: boolean;
 }
 
 const mobileForm = reactive({ phone: "", code: "" });
@@ -434,19 +437,6 @@ const loadRoles = async (bin: Uint8Array) => {
   }
 };
 
-const getServerInfo = (serverId: string | number) => {
-  let serverNumber = Number(serverId);
-  let roleIndex = 0;
-  if (serverNumber >= 2000000) {
-    roleIndex = 2;
-    serverNumber -= 2000000;
-  } else if (serverNumber >= 1000000) {
-    roleIndex = 1;
-    serverNumber -= 1000000;
-  }
-  return { roleIndex, serverNumber: serverNumber - 27 };
-};
-
 const addSelectedRole = async (roleInfo: any) => {
   if (!originalBinData.value) {
     message.error("请先完成手机号登录");
@@ -454,15 +444,18 @@ const addSelectedRole = async (roleInfo: any) => {
   }
   try {
     const buffer = buildRoleBin(originalBinData.value, roleInfo.serverId);
-    const tokenId = getTokenId(buffer);
+    const contentId = getTokenId(buffer);
     const token = await transformToken(buffer);
-    const { roleIndex, serverNumber } = getServerInfo(roleInfo.serverId);
+    // 与其他导入入口共用稳定身份规则：命中旧账号复用其 id 并覆盖 bin。
+    const plan = buildWxQrRolePlan(roleInfo, contentId, tokenStore.gameTokens);
+    const tokenId = plan.id;
+    const { roleIndex, server, accountKey, isUpdate } = plan;
     const roleName = roleInfo.name || `角色_${roleInfo.roleId}`;
     const name = (importForm.nameTemplate || "{name}-{index}-{id}")
       .replace(/\{name\}/g, roleName)
       .replace(/\{index\}/g, String(roleIndex))
       .replace(/\{id\}/g, String(roleInfo.roleId))
-      .replace(/\{server\}/g, `${serverNumber}服`);
+      .replace(/\{server\}/g, server);
     if (
       roleList.value.some(
         (role) => role.roleId === roleInfo.roleId && role.name === name,
@@ -479,16 +472,24 @@ const addSelectedRole = async (roleInfo: any) => {
       roleId: roleInfo.roleId,
       token,
       name,
-      server: `${serverNumber}服`,
+      server,
       roleIndex,
-      wsUrl: importForm.wsUrl,
+      wsUrl: importForm.wsUrl || plan.wsUrl || "",
       importMethod: "mobile",
       serverId: roleInfo.serverId,
+      accountKey,
+      isUpdate,
       ...(saveCombUser.value && currentCombUser.value
         ? { combUser: currentCombUser.value }
         : {}),
     });
-    message.success(`已添加角色：${name}`);
+    if (isUpdate) {
+      message.warning(
+        `识别到已有角色「${name}」，导入后将更新该账号（定时任务等设置保持不变）`,
+      );
+    } else {
+      message.success(`已添加角色：${name}`);
+    }
   } catch (error: any) {
     console.error("Failed to add selected role", error);
     message.error(`添加角色失败：${error.message || error}`);
@@ -511,22 +512,43 @@ const handleDownload = (roleInfo: any) => {
 
 const removeRole = (index: number) => roleList.value.splice(index, 1);
 
-const handleImport = () => {
+const handleImport = async () => {
   if (roleList.value.length === 0) {
     message.error("请先登录并选择角色");
     return;
   }
   isImporting.value = true;
   try {
+    let updated = 0;
+    let created = 0;
+    const failed: string[] = [];
     for (const role of roleList.value) {
+      const record = { ...role };
+      delete record.isUpdate; // 仅用于 UI 提示，不落库
       const existing = tokenStore.gameTokens.find(
-        (token) => token.id === role.id,
+        (token) => token.id === record.id,
       );
-      if (existing) tokenStore.updateToken(existing.id, role);
-      else tokenStore.addToken(role);
+      try {
+        if (existing) {
+          tokenStore.updateToken(record.id, record);
+          updated++;
+        } else {
+          tokenStore.addToken(record);
+          created++;
+        }
+      } catch (e) {
+        // localStorage 落库失败：回滚刚写入的 bin，避免留下孤儿数据
+        await deleteArrayBuffer(record.id);
+        failed.push(record.name);
+      }
     }
     roleList.value = [];
-    message.success("Token添加成功");
+    const summary = `Token导入完成：更新 ${updated} 个，新增 ${created} 个`;
+    if (failed.length)
+      message.warning(
+        `${summary}，失败 ${failed.length} 个（${failed.join("、")}）`,
+      );
+    else message.success(summary);
     emit("ok");
   } finally {
     isImporting.value = false;

@@ -96,6 +96,7 @@ import {
 } from "naive-ui";
 import { reactive, ref } from "vue";
 import { useTokenStore } from "@/stores/tokenStore";
+import { findMatchingToken } from "@/utils/accountIdentity";
 
 const $emit = defineEmits(["cancel", "ok"]);
 
@@ -131,13 +132,26 @@ const importRules = {
 const handleImport = () => {
   isImporting.value = true;
   try {
-    tokenStore.addToken({
+    // 手动输入没有 roleId，用 name+server 识别已有账号：命中则更新、
+    // 否则新增，与其他导入入口行为一致。
+    const record = {
       name: importForm.name,
       token: importForm.base64Token,
       server: importForm.server,
       wsUrl: importForm.wsUrl,
+      importMethod: "manual",
+    };
+    const existing = findMatchingToken(tokenStore.gameTokens, {
+      name: record.name,
+      server: record.server,
     });
-    message.success("Token添加成功");
+    if (existing) {
+      tokenStore.updateToken(existing.id, record);
+      message.success(`已更新已有账号「${record.name}」`);
+    } else {
+      tokenStore.addToken(record);
+      message.success("Token添加成功");
+    }
     importForm.name = "";
     importForm.base64Token = "";
     importForm.server = "";

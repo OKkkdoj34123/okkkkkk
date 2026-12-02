@@ -791,8 +791,8 @@ import {
 import BinTokenForm from "./BinTokenForm.vue";
 import ManualTokenForm from "./ManualTokenForm.vue";
 import MobileTokenForm from "./MobileTokenForm.vue";
-import SingleBinTokenForm from "./SingleBinTokenForm.vue";
 import QrRoleImportForm from "./QrRoleImportForm.vue";
+import SingleBinTokenForm from "./SingleBinTokenForm.vue";
 import UrlTokenForm from "./UrlTokenForm.vue";
 import WxQrcodeForm from "./WxQrcodeForm.vue";
 // 接收路由参数
@@ -1085,6 +1085,12 @@ const refreshToken = async (token) => {
         roleIndex: token.roleIndex,
         roleId: token.roleId,
       });
+      // 把新 bin 覆盖写回 IndexedDB，保持磁盘与内存 token 一致，
+      // 避免之后按 bin 刷新的路径拿到旧凭据。
+      const binSaved = await storeArrayBuffer(token.id, refreshed.bin);
+      if (!binSaved) {
+        throw new Error("新 bin 写入 IndexedDB 失败，刷新未完成");
+      }
       tokenStore.updateToken(token.id, {
         token: refreshed.token,
         serverId: refreshed.role.serverId,

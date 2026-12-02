@@ -87,6 +87,7 @@ import {
 
 import { reactive, ref } from "vue";
 import { useTokenStore } from "@/stores/tokenStore";
+import { findMatchingToken } from "@/utils/accountIdentity";
 
 const $emit = defineEmits(["cancel", "ok"]);
 const tokenStore = useTokenStore();
@@ -140,12 +141,25 @@ const handleUrlImport = async () => {
         token: response.data.token,
         server: urlForm.server || "未知",
         wsUrl: urlForm.wsUrl || "",
-        id: Date.now().toString(),
         sourceUrl: urlForm.url,
         importMethod: "url",
       };
-      tokenStore.addToken(newToken);
-      message.success("Token添加成功");
+      // URL 获取没有 roleId，用 name+server 识别已有账号：命中则复用 id 更新、
+      // 否则新增，与其他导入入口行为一致。
+      const existing = findMatchingToken(tokenStore.gameTokens, {
+        name: newToken.name,
+        server: newToken.server,
+      });
+      if (existing) {
+        tokenStore.updateToken(existing.id, {
+          ...newToken,
+          sourceUrl: urlForm.url,
+        });
+        message.success(`已更新已有账号「${newToken.name}」`);
+      } else {
+        tokenStore.addToken({ ...newToken, id: Date.now().toString() });
+        message.success("Token添加成功");
+      }
       // 重置表单
       urlForm.name = "";
       urlForm.url = "";

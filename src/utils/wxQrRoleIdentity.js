@@ -7,27 +7,19 @@
  *
  * 逻辑与 UI 解耦，便于单测。
  */
-import { buildAccountKey, findMatchingToken } from "./accountIdentity.js";
+import {
+  buildAccountKey,
+  decodeGameServerId,
+  findMatchingToken,
+} from "./accountIdentity.js";
 
 /**
  * 由 serverId 推算区服号与角色槽位。
- * 规则与 qrRoleImport.decodeServerId / WxQrcodeForm 原有逻辑一致：
- * >=2,000,000 为槽位 2，>=1,000,000 为槽位 1，区服号 = 剩余值 - 27。
+ * 规则统一收敛到 accountIdentity.decodeGameServerId，与扫码批量导入共用。
  * @param {string|number} serverId 游戏返回的 serverId
  * @returns {{serverNum:number, roleIndex:number}} 区服号与角色槽位
  */
-export const decodeWxQrServerId = (serverId) => {
-  let sid = Number(serverId);
-  let roleIndex = 0;
-  if (sid >= 2000000) {
-    roleIndex = 2;
-    sid -= 2000000;
-  } else if (sid >= 1000000) {
-    roleIndex = 1;
-    sid -= 1000000;
-  }
-  return { serverNum: sid - 27, roleIndex };
-};
+export const decodeWxQrServerId = (serverId) => decodeGameServerId(serverId);
 
 /**
  * 构造微信扫码角色的导入计划（不落库）。

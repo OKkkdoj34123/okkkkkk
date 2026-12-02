@@ -289,6 +289,40 @@ export const useTokenStore = defineStore("tokens", () => {
       selectedTokenId.value = null;
     }
 
+    // 清理所有账号分组里对该 token 的引用，避免留下悬空的 tokenId
+    tokenGroups.value.forEach((group) => {
+      group.tokenIds = group.tokenIds.filter((id) => id !== tokenId);
+    });
+
+    // 清理定时任务里对该 token 的引用。scheduledTasks 由 BatchDailyTasks.vue
+    // 用裸 localStorage 维护，这里按同样的 key 读写，保证删除账号后任务不再
+    // 显示一个无效的账号（任务执行侧本就有 validTokenIds 兜底，不会报错）。
+    try {
+      const raw = localStorage.getItem("scheduledTasks");
+      if (raw) {
+        const tasks = JSON.parse(raw);
+        if (Array.isArray(tasks)) {
+          const changed = tasks.some(
+            (task) =>
+              Array.isArray(task?.selectedTokens) &&
+              task.selectedTokens.includes(tokenId),
+          );
+          if (changed) {
+            tasks.forEach((task) => {
+              if (Array.isArray(task?.selectedTokens)) {
+                task.selectedTokens = task.selectedTokens.filter(
+                  (id: string) => id !== tokenId,
+                );
+              }
+            });
+            localStorage.setItem("scheduledTasks", JSON.stringify(tasks));
+          }
+        }
+      }
+    } catch (e) {
+      tokenLogger.warn("清理定时任务的已删除账号引用失败", e);
+    }
+
     // 同时删除IndexedDB中的数据
     await deleteArrayBuffer(tokenId);
 
@@ -405,15 +439,22 @@ export const useTokenStore = defineStore("tokens", () => {
             roleId: gameToken.roleId,
           },
         );
-        updateToken(tokenId, {
-          ...gameToken,
-          token: refreshed.token,
-          serverId: refreshed.role.serverId,
-          roleId: refreshed.role.roleId,
-          roleIndex: roleIndexFromServerId(refreshed.role.serverId),
-          lastRefreshed: Date.now(),
-        } as any);
-        refreshSuccess = true;
+        // 把新 bin 覆盖写回 IndexedDB，保持磁盘与内存 token 一致，
+        // 避免之后按 bin 刷新的路径拿到旧凭据。
+        const binSaved = await storeArrayBuffer(tokenId, refreshed.bin);
+        if (!binSaved) {
+          wsLogger.error(`新 bin 写入 IndexedDB 失败，刷新未完成 [${tokenId}]`);
+        } else {
+          updateToken(tokenId, {
+            ...gameToken,
+            token: refreshed.token,
+            serverId: refreshed.role.serverId,
+            roleId: refreshed.role.roleId,
+            roleIndex: roleIndexFromServerId(refreshed.role.serverId),
+            lastRefreshed: Date.now(),
+          } as any);
+          refreshSuccess = true;
+        }
       } else if (gameToken.importMethod === "wxForceLogout") {
         wsLogger.error(`Token刷新失败: 未保存 combUser [${tokenId}]`);
       } else if (
