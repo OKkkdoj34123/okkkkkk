@@ -11,9 +11,10 @@
           >的Token信息，并保存可用于刷新Token的登录凭据
         </li>
         <li>
-          已存在的角色（按服务器+角色ID识别）会<strong>更新该账号</strong>并同步最新 bin，
-          定时任务/分组/账号设置引用保持不变；新角色则新增账号
+          已有账号（按服务器+角色ID识别）将<strong>更新</strong>并同步
+          bin；新角色则新增
         </li>
+        <li>更新时定时任务/分组/账号设置引用保持不变</li>
       </ol>
       <NCheckbox v-model:checked="saveCombUser">强制下线账号请勾选</NCheckbox>
     </div>
