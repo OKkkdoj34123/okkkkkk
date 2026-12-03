@@ -733,19 +733,8 @@
         <n-card class="log-card">
           <template #header>
             <div class="custom-card-header">
-              <div class="card-title">
-                {{
-                  currentRunningTokenName
-                    ? `正在执行: ${currentRunningTokenName}`
-                    : "执行日志"
-                }}
-                <span
-                  style="margin-left: 12px; font-size: 12px; color: #86909c"
-                >
-                  {{ filteredLogs.length }} 条
-                </span>
-              </div>
-              <div class="log-header-controls">
+              <!-- 第一行：日志来源切换 -->
+              <div class="log-source-row">
                 <n-radio-group
                   v-model:value="logSource"
                   size="small"
@@ -756,17 +745,38 @@
                   <n-radio-button value="batch">批量日常</n-radio-button>
                   <n-radio-button value="runtime">定时任务</n-radio-button>
                 </n-radio-group>
-                <n-checkbox v-model:checked="autoScrollLog" size="small">
-                  自动滚动
-                </n-checkbox>
-                <n-checkbox v-model:checked="filterErrorsOnly" size="small">
-                  只看错误
-                </n-checkbox>
-                <n-tag v-if="errorCount > 0" type="error" size="small">
-                  {{ errorCount }} 个错误
-                </n-tag>
-                <n-button size="small" @click="clearLogs"> 清空日志 </n-button>
-                <n-button size="small" @click="copyLogs"> 复制日志 </n-button>
+              </div>
+              <!-- 第二行：标题 + 操作控件（横排） -->
+              <div class="log-title-row">
+                <div class="card-title">
+                  {{
+                    currentRunningTokenName
+                      ? `正在执行: ${currentRunningTokenName}`
+                      : "执行日志"
+                  }}
+                  <span
+                    style="margin-left: 12px; font-size: 12px; color: #86909c"
+                  >
+                    {{ filteredLogs.length }}/{{
+                      batchSettings.maxLogEntries || 1000
+                    }}
+                  </span>
+                </div>
+                <div class="log-header-controls">
+                  <n-checkbox v-model:checked="autoScrollLog" size="small">
+                    自动滚动
+                  </n-checkbox>
+                  <n-checkbox v-model:checked="filterErrorsOnly" size="small">
+                    只看错误
+                  </n-checkbox>
+                  <n-tag v-if="errorCount > 0" type="error" size="small">
+                    {{ errorCount }} 个错误
+                  </n-tag>
+                  <n-button size="small" @click="clearLogs">
+                    清空日志
+                  </n-button>
+                  <n-button size="small" @click="copyLogs"> 复制日志 </n-button>
+                </div>
               </div>
             </div>
           </template>
@@ -1933,7 +1943,8 @@
               placeholder="秒"
             />
             <span class="setting-hint">
-              定时任务到点前多少秒让推关暂停（0=到点才让）。一场战斗可能几分钟，建议大于最长战斗时长
+              单位是<b>秒</b>：到点前多少秒让推关暂停（0=到点才让）。建议填一场战斗的时长（约
+              300 秒）。
             </span>
           </div>
           <div class="setting-item" v-if="taskForm.runType === 'daily'">
@@ -6833,20 +6844,43 @@ const stopBatch = () => {
   gap: 8px;
 }
 
+/* 第一行：来源切换按钮独占一行 */
+.log-source-row {
+  display: flex;
+  align-items: center;
+  width: 100%;
+}
+
+/* 第二行：标题与操作控件分列两端，控件横排不被挤成竖排 */
+.log-title-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+}
+
 .card-title {
   font-size: 16px;
   font-weight: 600;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+  flex: 0 0 auto;
 }
 
 .log-header-controls {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 8px;
   justify-content: flex-end;
   flex-wrap: nowrap;
+  flex: 0 0 auto;
+}
+
+/* 防止复选框文字在空间不足时被挤成竖排 */
+.log-header-controls :deep(.n-checkbox) {
+  white-space: nowrap;
 }
 
 /* Cron Parser Styles */
@@ -6900,12 +6934,6 @@ const stopBatch = () => {
   display: flex;
   flex-direction: column;
   overflow: hidden;
-}
-
-.log-header-controls {
-  display: flex;
-  align-items: center;
-  gap: 8px;
 }
 
 .log-container {
@@ -7126,10 +7154,16 @@ const stopBatch = () => {
     flex: none !important;
   }
 
-  .log-header-controls {
+  .log-title-row {
     flex-direction: column;
     align-items: flex-start;
-    gap: 4px;
+    gap: 6px;
+  }
+
+  .log-header-controls {
+    flex-wrap: wrap;
+    justify-content: flex-start;
+    gap: 8px;
   }
 
   /* 批量功法残卷赠送样式 */
