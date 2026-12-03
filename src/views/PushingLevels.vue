@@ -6,6 +6,19 @@
         <p>主线推图</p>
       </div>
       <div class="pl-header-actions">
+        <n-tooltip trigger="hover">
+          <template #trigger>
+            <n-switch
+              :value="coordinator.enabled"
+              size="small"
+              @update:value="(v) => coordinator.setEnabled(v)"
+            >
+              <template #checked>定时联动</template>
+              <template #unchecked>独立推关</template>
+            </n-switch>
+          </template>
+          开启后：定时任务需要某账号时，推关在当前战斗结算后自动暂停，任务结束再续推；同一个账号不会同时跑两种战斗
+        </n-tooltip>
         <n-switch v-model:value="autoContinue" size="small">
           <template #checked>自动继续</template>
           <template #unchecked>手动停止</template>
@@ -133,6 +146,12 @@
           >已选择 {{ selectedTokenIds.length }} 个账号，正在推图
           {{ runningCount }} 个账号</span
         >
+        <span
+          v-if="coordinator.enabled && coordinator.pausedTokenIds.length"
+          class="status-text"
+          style="color: var(--warning-color, #e67e22)"
+          >⏸ {{ coordinator.pausedTokenIds.length }} 个账号因定时任务暂停</span
+        >
         <n-button size="small" @click="clearSelection">清除选择</n-button>
       </div>
     </n-card>
@@ -217,9 +236,19 @@
         <div class="log-header">
           <div>
             推图日志
-            <n-tag size="small">{{ logs.length }}/2000 条</n-tag>
+            <n-tag size="small">{{ visibleLogs.length }} 条</n-tag>
           </div>
           <div class="log-actions">
+            <n-radio-group
+              v-model:value="logSource"
+              size="small"
+              class="log-source-switch"
+            >
+              <n-radio-button value="all">全部</n-radio-button>
+              <n-radio-button value="push">推关</n-radio-button>
+              <n-radio-button value="batch">批量日常</n-radio-button>
+              <n-radio-button value="runtime">定时任务</n-radio-button>
+            </n-radio-group>
             <n-checkbox v-model:checked="autoScroll" size="small"
               >自动滚动</n-checkbox
             >
@@ -251,14 +280,19 @@
       </div>
       <div ref="logsContainer" class="log-container">
         <div
-          v-for="(log, logIndex) in visibleLogs"
-          :key="logIndex"
+          v-for="log in visibleLogs"
+          :key="log.id"
           class="log-item"
           :class="log.type"
         >
           <span class="log-time">{{ log.time }}</span>
-          <span class="log-name">[{{ log.tokenName }}]</span>
-          <span class="log-msg">{{ log.msg }}</span>
+          <span class="log-source" :class="`source-${log.source}`">{{
+            sourceLabel(log.source)
+          }}</span>
+          <span v-if="log.tokenName" class="log-name"
+            >[{{ log.tokenName }}]</span
+          >
+          <span class="log-msg">{{ log.msg || log.message }}</span>
         </div>
         <n-empty
           v-if="!visibleLogs.length"
@@ -271,6 +305,7 @@
 </template>
 
 <script setup>
+import { useLocalStorage } from "@vueuse/core";
 import { useMessage } from "naive-ui";
 import {
   computed,
@@ -281,9 +316,13 @@ import {
   ref,
   watch,
 } from "vue";
+import { LOG_SOURCE, useSharedLogCenter } from "@/stores/sharedLogCenter";
+import { useTaskCoordinator } from "@/stores/taskCoordinator";
 import { useTokenStore } from "@/stores/tokenStore";
 import { checkUpgradeMilestone } from "@/utils/hangupMilestone.js";
 import { BOSS_NAMES } from "./boss_names.js";
+
+defineOptions({ name: "PushingLevels" });
 
 const MAX_LOGS = 2000;
 const KNOWLEDGE_COIN_ITEM_ID = 1024;
@@ -292,14 +331,19 @@ const TORCH_REFRESH_INTERVAL = 30000;
 
 const message = useMessage();
 const tokenStore = useTokenStore();
+const coordinator = useTaskCoordinator();
+const sharedLogCenter = useSharedLogCenter();
 
-const selectedTokenIds = ref([]);
-const selectedGroupIds = ref([]);
+// 配置持久化：刷新/切页后保留选择与开关，配合 keep-alive 实现后台常驻
+const selectedTokenIds = useLocalStorage("pl_selectedTokenIds", []);
+const selectedGroupIds = useLocalStorage("pl_selectedGroupIds", []);
 const searchKeyword = ref("");
-const autoContinue = ref(true);
-const maxRetries = ref(999999);
+const autoContinue = useLocalStorage("pl_autoContinue", true);
+const maxRetries = useLocalStorage("pl_maxRetries", 999999);
 const autoScroll = ref(true);
 const onlyErrors = ref(false);
+// 日志来源筛选：all / push / batch / runtime（两个日志栏共享同一全局日志中心）
+const logSource = ref("all");
 const logsContainer = ref(null);
 const logs = ref([]);
 const runningStates = reactive({});
@@ -425,9 +469,12 @@ const runningCards = computed(() => {
 });
 
 const visibleLogs = computed(() => {
-  let list = logs.value;
+  let list = sharedLogCenter.bySource(logSource.value);
   if (logFilterTokenId.value) {
-    list = list.filter((log) => log.tokenId === logFilterTokenId.value);
+    // 批量/定时日志没有 tokenId，账号筛选时保留它们（否则切来源后日志全消失）
+    list = list.filter(
+      (log) => !log.tokenId || log.tokenId === logFilterTokenId.value,
+    );
   }
   if (onlyErrors.value) {
     list = list.filter((log) => log.type === "error");
@@ -437,9 +484,13 @@ const visibleLogs = computed(() => {
 
 const logFilterOptions = computed(() => {
   const map = new Map();
-  logs.value.forEach((log) => {
-    if (!map.has(log.tokenId)) {
-      map.set(log.tokenId, { label: log.tokenName, value: log.tokenId });
+  // 从全局日志中心取账号（覆盖三类来源），而非本地推关日志
+  sharedLogCenter.logs.forEach((log) => {
+    if (log.tokenId && !map.has(log.tokenId)) {
+      map.set(log.tokenId, {
+        label: log.tokenName || log.tokenId,
+        value: log.tokenId,
+      });
     }
   });
   selectedTokenIds.value.forEach((id) => {
@@ -460,7 +511,13 @@ const logFilterOptions = computed(() => {
 });
 
 watch(
-  () => [visibleLogs.value.length, onlyErrors.value, logFilterTokenId.value],
+  () => [
+    logSource.value,
+    onlyErrors.value,
+    logFilterTokenId.value,
+    visibleLogs.value.length,
+    visibleLogs.value[visibleLogs.value.length - 1]?.id, // 日志裁剪后 length 不变也能感知新日志
+  ],
   () => {
     if (!autoScroll.value) return;
     nextTick(() => {
@@ -608,14 +665,22 @@ function initState(tokenId, tokenName) {
   };
 }
 
+function sourceLabel(source) {
+  return (
+    { push: "推关", batch: "日常", runtime: "定时" }[source] || source || "其他"
+  );
+}
+
 function addLog(tokenId, tokenName, msg, type = "info") {
-  logs.value.push({
+  const entry = {
     time: new Date().toLocaleTimeString(),
     tokenId,
     tokenName,
     msg,
     type,
-  });
+  };
+  logs.value.push(entry);
+  sharedLogCenter.append({ ...entry, source: LOG_SOURCE.PUSH });
 
   if (logs.value.length > MAX_LOGS) {
     const overflow = logs.value.length - MAX_LOGS;
@@ -625,6 +690,8 @@ function addLog(tokenId, tokenName, msg, type = "info") {
 
 function clearLogs() {
   logs.value = [];
+  // 清空当前查看来源（"全部"则清空全部），两个日志栏同步生效
+  sharedLogCenter.clear(logSource.value === "all" ? "all" : logSource.value);
 }
 
 function sanitizeError(error) {
@@ -1076,6 +1143,18 @@ async function runOneBattle(tokenId, tokenName) {
       0,
       Math.ceil((battleTime * 1000 - (Date.now() - startedAt)) / 1000),
     );
+
+    // 倒计时期间检查连接：断线立即尝试重连，避免等整场战斗结束才发现
+    if (!isConnected(tokenId)) {
+      addLog(tokenId, tokenName, "倒计时中检测到连接断开，尝试重连", "warning");
+      if (!(await ensureConnected(tokenId))) {
+        state.lastError = "战斗中连接断开且重连失败";
+        state.stopFlag = true;
+        return { success: false, error: state.lastError };
+      }
+      addLog(tokenId, tokenName, "重连成功，继续本场战斗", "success");
+    }
+
     if (tick % 25 === 0) {
       try {
         tokenStore.sendMessage(tokenId, "heart_beat");
@@ -1189,12 +1268,26 @@ async function startOne(tokenId) {
     return;
   }
 
+  // 账号占用协调：若定时任务已占用该账号，本轮推关不启动
+  if (!coordinator.acquireForPush(tokenId)) {
+    addLog(tokenId, tokenName, "账号正被定时任务占用，推图暂不启动", "warning");
+    return;
+  }
+  // 跨标签页：声明本账号正在推关，其他标签页的定时任务据此发起 ACK 握手
+  coordinator.claimPushing(tokenId);
+
   initState(tokenId, tokenName);
   addLog(tokenId, tokenName, "开始推图", "success");
+
+  // 引用计数：声明推关使用该账号的连接
+  tokenStore.acquireConnection(tokenId, "pushing");
 
   if (!(await ensureConnected(tokenId))) {
     runningStates[tokenId].running = false;
     runningStates[tokenId].lastError = "WebSocket 未连接";
+    coordinator.releaseFromPush(tokenId);
+    coordinator.unclaimPushing(tokenId);
+    tokenStore.releaseConnection(tokenId, "pushing");
     return;
   }
 
@@ -1257,6 +1350,8 @@ async function startOne(tokenId) {
   try {
     while (runningStates[tokenId] && !runningStates[tokenId].stopFlag) {
       const state = runningStates[tokenId];
+      // 刷新跨标签页推关声明，避免长跑过程中声明过期
+      coordinator.claimPushing(tokenId);
       // 周期性刷新火把
       if (Date.now() - (state.lastTorchFetch || 0) > TORCH_REFRESH_INTERVAL) {
         fetchTorchInfo(tokenId, tokenName, { silent: true }).catch(() => {});
@@ -1266,6 +1361,52 @@ async function startOne(tokenId) {
       if (result.stopped) break;
 
       if (!state || state.stopFlag) break;
+
+      // 账号占用协调：本场战斗已结算，此刻是安全的让路点。
+      // 若定时任务（本标签页或其他标签页）请求占用，确认让出并写 ACK，
+      // 然后软等待（保留连接与 state），收到 released 后恢复推关。
+      if (coordinator.shouldPushPause(tokenId)) {
+        const yielded = coordinator.pushYieldIfNeeded(tokenId);
+        if (yielded) {
+          const crossTab = coordinator.getHandshake(tokenId);
+          addLog(
+            tokenId,
+            tokenName,
+            crossTab
+              ? "其他标签页的定时任务需要该账号，已确认让出（ACK）并暂停"
+              : "定时任务需要该账号，推图已暂停（等待恢复）",
+            "warning",
+          );
+        }
+        // 软等待：只 sleep + 检查，不关连接、不置 stopFlag。
+        // 退出条件：请求方写了 released（跨标签页）或本地 owner 不再是 scheduled，
+        // 或超过 10 分钟兜底（请求方标签页崩溃时不会永久卡住）。
+        const pausedAt = Date.now();
+        // 需大于定时任务最长时长（默认 60 分钟），否则长任务还没跑完推关就放弃等待
+        const HANDOFF_TIMEOUT = 65 * 60 * 1000;
+        while (
+          runningStates[tokenId] &&
+          !runningStates[tokenId].stopFlag &&
+          Date.now() - pausedAt < HANDOFF_TIMEOUT &&
+          !coordinator.isReleased(tokenId) &&
+          coordinator.getSlot(tokenId).owner === "scheduled"
+        ) {
+          await sleep(2000);
+        }
+        if (coordinator.resumePush(tokenId)) {
+          addLog(tokenId, tokenName, "定时任务结束，推图恢复", "success");
+          continue;
+        }
+        // 等待超时但对方仍未释放：不强行续推（会与定时任务并发战斗），
+        // 结束本轮推关，等下次手动启动。
+        addLog(
+          tokenId,
+          tokenName,
+          "等待定时任务释放超时，推图已停止以避免并发战斗",
+          "warning",
+        );
+        break;
+      }
 
       if (!result.success) {
         if (state.retries >= state.maxRetries) break;
@@ -1281,6 +1422,10 @@ async function startOne(tokenId) {
   } catch (error) {
     addLog(tokenId, tokenName, `推图异常：${sanitizeError(error)}`, "error");
   } finally {
+    // 推关彻底结束：释放账号占用、取消跨标签页声明、释放连接引用
+    coordinator.releaseFromPush(tokenId);
+    coordinator.unclaimPushing(tokenId);
+    tokenStore.releaseConnection(tokenId, "pushing");
     const state = runningStates[tokenId];
     if (state) {
       state.running = false;
@@ -1319,7 +1464,8 @@ function stopOne(tokenId) {
     addLog(tokenId, tokenName, "手动停止推图", "warning");
   }
   try {
-    tokenStore.closeWebSocketConnection(tokenId);
+    // 引用计数：若定时任务也在用这条连接，只释放推关这一个使用者，不关闭连接
+    tokenStore.releaseConnection(tokenId, "pushing");
   } catch {}
 }
 
@@ -1420,7 +1566,8 @@ onBeforeUnmount(() => {
     if (state?.running) {
       state.stopFlag = true;
       try {
-        tokenStore.closeWebSocketConnection(state.tokenId);
+        // 引用计数：只释放推关的使用权；定时任务若还在用则连接保留
+        tokenStore.releaseConnection(state.tokenId, "pushing");
       } catch {}
     }
   });
@@ -1788,12 +1935,46 @@ onBeforeUnmount(() => {
 }
 
 .log-item {
-  display: grid;
-  grid-template-columns: 74px minmax(110px, 180px) minmax(0, 1fr);
+  display: flex;
+  align-items: baseline;
   gap: 8px;
   padding: 3px 6px;
   border-radius: 4px;
   color: #344054;
+}
+
+.log-time {
+  flex: 0 0 74px;
+}
+
+.log-msg {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.log-source {
+  display: inline-block;
+  flex: 0 0 auto;
+  padding: 0 4px;
+  border-radius: 3px;
+  font-size: 11px;
+  font-weight: 600;
+}
+.source-push {
+  background: #e8f3ff;
+  color: #1677ff;
+}
+.source-batch {
+  background: #eaf7ee;
+  color: #18a058;
+}
+.source-runtime {
+  background: #fff3e0;
+  color: #d97706;
+}
+
+.log-source-switch {
+  margin-right: 4px;
 }
 
 .log-item.success {

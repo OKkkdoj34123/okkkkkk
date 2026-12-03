@@ -101,9 +101,9 @@ export function createTasksHangUp(deps) {
           } finally {
             if (ownsSlot) {
               try {
-        tokenStore.closeWebSocketConnection(tokenId);
+                tokenStore.closeWebSocketConnection(tokenId);
               } finally {
-        releaseConnectionSlot();
+                releaseConnectionSlot();
               }
             }
             log(
@@ -260,8 +260,8 @@ export function createTasksHangUp(deps) {
         });
       } finally {
         if (ownsSlot) {
-        tokenStore.closeWebSocketConnection(tokenId);
-        releaseConnectionSlot();
+          tokenStore.closeWebSocketConnection(tokenId);
+          releaseConnectionSlot();
         }
         addLog({
           time: new Date().toLocaleTimeString(),
@@ -328,8 +328,8 @@ export function createTasksHangUp(deps) {
         });
       } finally {
         if (ownsSlot) {
-        tokenStore.closeWebSocketConnection(tokenId);
-        releaseConnectionSlot();
+          tokenStore.closeWebSocketConnection(tokenId);
+          releaseConnectionSlot();
         }
         addLog({
           time: new Date().toLocaleTimeString(),
@@ -518,8 +518,8 @@ export function createTasksHangUp(deps) {
         }
       } finally {
         if (ownsSlot) {
-        tokenStore.closeWebSocketConnection(tokenId);
-        releaseConnectionSlot();
+          tokenStore.closeWebSocketConnection(tokenId);
+          releaseConnectionSlot();
         }
         addLog({
           time: new Date().toLocaleTimeString(),
@@ -687,8 +687,8 @@ export function createTasksHangUp(deps) {
         }
       } finally {
         if (ownsSlot) {
-        tokenStore.closeWebSocketConnection(tokenId);
-        releaseConnectionSlot();
+          tokenStore.closeWebSocketConnection(tokenId);
+          releaseConnectionSlot();
         }
         addLog({
           time: new Date().toLocaleTimeString(),

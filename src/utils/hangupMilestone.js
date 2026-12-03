@@ -28,9 +28,13 @@ export const getUpgradeMilestone = (level, step = UPGRADE_STEP) => {
  * @param {number} level 当前关卡
  * @param {number|null|undefined} lastMilestone 上次已升级的里程碑
  * @param {number} [step] 步长，默认 UPGRADE_STEP
- * @returns {{upgrade:boolean, milestone:number, crossedLevel:number}}
+ * @returns {{upgrade:boolean, milestone:number, crossedLevel:number}} 是否升级及里程碑信息
  */
-export const checkUpgradeMilestone = (level, lastMilestone, step = UPGRADE_STEP) => {
+export const checkUpgradeMilestone = (
+  level,
+  lastMilestone,
+  step = UPGRADE_STEP,
+) => {
   const size = Number(step) > 0 ? Number(step) : UPGRADE_STEP;
   const milestone = getUpgradeMilestone(level, size);
   const previous =

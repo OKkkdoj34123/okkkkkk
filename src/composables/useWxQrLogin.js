@@ -29,7 +29,9 @@ export const useWxQrLogin = () => {
   // ---- Worker 配置 ----
   const workerUrl = ref(localStorage.getItem(WORKER_URL_STORAGE_KEY) || "");
   const setWorkerUrl = (url) => {
-    const clean = String(url || "").trim().replace(/\/+$/, "");
+    const clean = String(url || "")
+      .trim()
+      .replace(/\/+$/, "");
     workerUrl.value = clean;
     if (clean) localStorage.setItem(WORKER_URL_STORAGE_KEY, clean);
     else localStorage.removeItem(WORKER_URL_STORAGE_KEY);
@@ -85,7 +87,7 @@ export const useWxQrLogin = () => {
       const res = await fetch(buildQrPageUrl(workerBase()), {
         headers: { Accept: "text/html" },
       });
-      if (!res.ok) throw new Error(`获取二维码页面失败 HTTP ${  res.status}`);
+      if (!res.ok) throw new Error(`获取二维码页面失败 HTTP ${res.status}`);
       const parsed = parseQrPage(await res.text());
       if (mySession !== sessionId) return false; // 期间被刷新/重置，丢弃旧结果
       if (!parsed) throw new Error("未在登录页找到二维码图片");
@@ -97,7 +99,7 @@ export const useWxQrLogin = () => {
       startPolling();
       return true;
     } catch (e) {
-      setStatus(`获取二维码失败: ${  e?.message || e}`, "error");
+      setStatus(`获取二维码失败: ${e?.message || e}`, "error");
       return false;
     } finally {
       isFetchingQr.value = false;
@@ -151,7 +153,7 @@ export const useWxQrLogin = () => {
         headers: { Accept: "*/*", "Content-Type": "text/plain; charset=utf-8" },
         body: payload,
       });
-      if (!res.ok) throw new Error(`登录请求失败 HTTP ${  res.status}`);
+      if (!res.ok) throw new Error(`登录请求失败 HTTP ${res.status}`);
       const user = parseCombUser(await res.json());
       if (mySession !== sessionId) return; // 会话已切换
       if (!user) throw new Error("登录失败");
@@ -159,7 +161,8 @@ export const useWxQrLogin = () => {
       setStatus("登录成功，正在拉取角色列表...", "success");
       await fetchRolesFromCombUser(mySession);
     } catch (e) {
-      if (mySession === sessionId) setStatus(`登录失败: ${  e?.message || e}`, "error");
+      if (mySession === sessionId)
+        setStatus(`登录失败: ${e?.message || e}`, "error");
     }
   };
 
@@ -177,14 +180,15 @@ export const useWxQrLogin = () => {
         headers: { "Content-Type": "application/octet-stream" },
         body: bin,
       });
-      if (!res.ok) throw new Error(`角色列表请求失败 HTTP ${  res.status}`);
+      if (!res.ok) throw new Error(`角色列表请求失败 HTTP ${res.status}`);
       const rows = parseRolesToRows(parseServerRoles(await res.arrayBuffer()));
       if (mySession !== sessionId) return []; // 会话已切换，丢弃旧角色列表
       setStatus(`拉取到 ${rows.length} 个角色`, "success");
       onRolesLoaded(rows);
       return rows;
     } catch (e) {
-      if (mySession === sessionId) setStatus(`拉取角色失败: ${  e?.message || e}`, "error");
+      if (mySession === sessionId)
+        setStatus(`拉取角色失败: ${e?.message || e}`, "error");
       return [];
     } finally {
       isFetchingRoles.value = false;
@@ -195,14 +199,16 @@ export const useWxQrLogin = () => {
   const testWorker = async () => {
     if (!workerUrl.value) return { ok: false, message: "请先填写 Worker URL" };
     try {
-      const res = await fetch(
-        buildQrPageUrl(workerBase()),
-        { headers: { Accept: "text/html" } },
-      );
+      const res = await fetch(buildQrPageUrl(workerBase()), {
+        headers: { Accept: "text/html" },
+      });
       const ok = res.ok && (await res.text()).length > 0;
-      return { ok, message: ok ? "Worker 连接成功" : `Worker 返回 HTTP ${res.status}` };
+      return {
+        ok,
+        message: ok ? "Worker 连接成功" : `Worker 返回 HTTP ${res.status}`,
+      };
     } catch (e) {
-      return { ok: false, message: `Worker 连接失败: ${  e?.message || e}` };
+      return { ok: false, message: `Worker 连接失败: ${e?.message || e}` };
     }
   };
 

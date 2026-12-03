@@ -100,8 +100,8 @@ export function createTasksBottle(deps) {
         });
       } finally {
         if (ownsSlot) {
-        tokenStore.closeWebSocketConnection(tokenId);
-        releaseConnectionSlot();
+          tokenStore.closeWebSocketConnection(tokenId);
+          releaseConnectionSlot();
         }
         addLog({
           time: new Date().toLocaleTimeString(),
@@ -168,8 +168,8 @@ export function createTasksBottle(deps) {
         });
       } finally {
         if (ownsSlot) {
-        tokenStore.closeWebSocketConnection(tokenId);
-        releaseConnectionSlot();
+          tokenStore.closeWebSocketConnection(tokenId);
+          releaseConnectionSlot();
         }
         addLog({
           time: new Date().toLocaleTimeString(),

@@ -249,7 +249,10 @@ export async function loadDailyTaskConfig(
             `官方任务配置读取失败 (版本 ${version} HTTP 404，官方版本清单未提供可用替代版本)`,
           );
         usedVersion = fallbackVersion;
-        response = await fetchConfig(configUrl(fallbackVersion), fetchOptions());
+        response = await fetchConfig(
+          configUrl(fallbackVersion),
+          fetchOptions(),
+        );
       }
 
       if (!response.ok)

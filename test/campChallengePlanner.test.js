@@ -2,14 +2,14 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   CAMP_DAILY_ATTACK_LIMIT,
+  CAMP_NO_CHANCE_THRESHOLD,
   CAMP_PET_ATTEMPT_LIMIT,
   CAMP_WINS_TARGET,
   decideNextStep,
-  hasEnoughWins,
   hasAttacksLeft,
+  hasEnoughWins,
   isNoChanceError,
   shouldStopNaturalAttacks,
-  CAMP_NO_CHANCE_THRESHOLD,
   sortTargetsByPower,
 } from "../src/utils/batch/campChallengePlanner.js";
 
@@ -31,7 +31,10 @@ test("weakest targets come first by power", () => {
     [2, 3, 1],
   );
   // 原数组不被修改
-  assert.deepEqual(targets.map((t) => t.roleId), [1, 2, 3]);
+  assert.deepEqual(
+    targets.map((t) => t.roleId),
+    [1, 2, 3],
+  );
 });
 
 test("targets without power data fall back to their own power field", () => {
@@ -71,8 +74,14 @@ test("still has attacks means keep challenging people", () => {
 });
 
 test("isNoChanceError recognizes 200020 / generic message", () => {
-  assert.equal(isNoChanceError(new Error("服务器错误: 200020 - 出了点小问题")), true);
-  assert.equal(isNoChanceError({ message: "出了点小问题，请尝试重启游戏" }), true);
+  assert.equal(
+    isNoChanceError(new Error("服务器错误: 200020 - 出了点小问题")),
+    true,
+  );
+  assert.equal(
+    isNoChanceError({ message: "出了点小问题，请尝试重启游戏" }),
+    true,
+  );
   assert.equal(isNoChanceError(new Error("连接超时")), false);
   assert.equal(isNoChanceError(null), false);
 });

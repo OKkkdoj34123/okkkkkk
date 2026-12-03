@@ -420,22 +420,22 @@ export function createTasksCampChallenge(deps) {
           tokenStatus.value[tokenId] = "failed";
           addLog({
             time: new Date().toLocaleTimeString(),
-          message: `${token.name} 营地挑战宠物失败: ${error.message || "未知错误"}`,
-          type: "error",
-        });
-      } finally {
-        // 只释放本次自己占用的槽位；3 轮循环里某一轮可能复用已连接账号
-        if (ownsSlot) {
-          tokenStore.closeWebSocketConnection(tokenId);
-          releaseConnectionSlot();
-          addLog({
-            time: new Date().toLocaleTimeString(),
-            message: `${token.name} 连接已关闭`,
-            type: "info",
+            message: `${token.name} 营地挑战宠物失败: ${error.message || "未知错误"}`,
+            type: "error",
           });
+        } finally {
+          // 只释放本次自己占用的槽位；3 轮循环里某一轮可能复用已连接账号
+          if (ownsSlot) {
+            tokenStore.closeWebSocketConnection(tokenId);
+            releaseConnectionSlot();
+            addLog({
+              time: new Date().toLocaleTimeString(),
+              message: `${token.name} 连接已关闭`,
+              type: "info",
+            });
+          }
         }
-      }
-    });
+      });
 
       await Promise.all(taskPromises);
     }
@@ -488,8 +488,18 @@ export function createTasksCampChallenge(deps) {
 
         // 1. 解析我方阵容（与手动挑战一致，使用竞技场阵容）
         const [presetTeamResult, roleInfoResult] = await Promise.all([
-          tokenStore.sendMessageWithPromise(tokenId, "presetteam_getinfo", {}, 5000),
-          tokenStore.sendMessageWithPromise(tokenId, "role_getroleinfo", {}, 15000),
+          tokenStore.sendMessageWithPromise(
+            tokenId,
+            "presetteam_getinfo",
+            {},
+            5000,
+          ),
+          tokenStore.sendMessageWithPromise(
+            tokenId,
+            "role_getroleinfo",
+            {},
+            15000,
+          ),
         ]);
         const lordWeaponId = roleInfoResult?.role?.lordWeaponId || 0;
         const tokenSettings = loadSettings ? loadSettings(tokenId) : {};

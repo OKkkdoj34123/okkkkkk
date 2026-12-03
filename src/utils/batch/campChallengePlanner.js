@@ -13,8 +13,7 @@ export const CAMP_DAILY_ATTACK_LIMIT = 10;
 export const CAMP_PET_ATTEMPT_LIMIT = 30;
 
 /** 是否已经赢够目标场数 */
-export const hasEnoughWins = (winCount) =>
-  Number(winCount) >= CAMP_WINS_TARGET;
+export const hasEnoughWins = (winCount) => Number(winCount) >= CAMP_WINS_TARGET;
 
 /** 是否还有挑战自然人的次数 */
 export const hasAttacksLeft = (attackCount) =>
@@ -41,14 +40,20 @@ export const sortTargetsByPower = (targets, powerById = {}) => {
 
 /**
  * 判断本轮智能挑战是否应结束。
- * @param {object} state { winCount, attackCount, petAttempts }
- * @returns {{done:boolean, usePets:boolean, reason:string}}
+ * @param {object} state 挑战状态
+ * @param {number} state.winCount 已胜场数
+ * @param {number} state.attackCount 已挑战次数
+ * @returns {{done:boolean, usePets:boolean, reason:string}} 是否结束、是否改打宠物及原因
  */
 export const decideNextStep = ({ winCount = 0, attackCount = 0 } = {}) => {
   if (hasEnoughWins(winCount))
     return { done: true, usePets: false, reason: "已赢够目标场数" };
   if (!hasAttacksLeft(attackCount))
-    return { done: false, usePets: true, reason: "挑战次数已用完，改打宠物补足" };
+    return {
+      done: false,
+      usePets: true,
+      reason: "挑战次数已用完，改打宠物补足",
+    };
   return { done: false, usePets: false, reason: "继续挑战最弱对手" };
 };
 
@@ -63,7 +68,7 @@ export const isNoChanceError = (error) => {
 
 /**
  * 连续出现次数耗尽错误时，提前结束自然人挑战转打宠物。
- * @returns {boolean}
+ * @returns {boolean} 是否应停止自然人挑战
  */
 export const shouldStopNaturalAttacks = (consecutiveNoChance = 0) =>
   Number(consecutiveNoChance) >= CAMP_NO_CHANCE_THRESHOLD;

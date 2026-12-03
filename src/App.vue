@@ -18,9 +18,16 @@
 import { darkTheme } from "naive-ui";
 import { computed, onMounted, onUnmounted } from "vue";
 import { useTheme } from "@/composables/useTheme";
+import { useBatchTaskRuntime } from "@/stores/batchTaskRuntime";
+import { useGlobalTaskScheduler } from "@/stores/globalTaskScheduler";
 
 const { isDark, initTheme, setupSystemThemeListener, updateReactiveState } =
   useTheme();
+
+// 全局定时任务调度：不随任何页面卸载而停止，保证在推关页也能到点触发
+const globalTaskScheduler = useGlobalTaskScheduler();
+// 后台执行引擎：应用启动即装配，保证单网页（如直接打开推关页）也能跑定时任务
+const batchTaskRuntime = useBatchTaskRuntime();
 
 // Naive UI 主题
 const naiveTheme = computed(() => {
@@ -46,10 +53,22 @@ onMounted(() => {
 
   // 初始化时更新状态
   updateReactiveState();
+
+  // 先装配后台执行引擎（注册 trigger），成功后才启动调度器。
+  // 失败时不能启动无 trigger 的调度器（会静默空转），改为上报错误。
+  batchTaskRuntime
+    .bootstrap()
+    .then(() => {
+      globalTaskScheduler.start();
+    })
+    .catch((error) => {
+      console.error("后台定时任务引擎启动失败:", error);
+    });
 });
 
 onUnmounted(() => {
   window.removeEventListener("theme-change", handleThemeChange);
+  globalTaskScheduler.stop();
 });
 </script>
 

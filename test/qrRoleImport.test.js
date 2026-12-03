@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { bonProtocol, XCrypto } from "../src/utils/bonProtocol.js";
 import {
   buildBatchImportPlans,
   buildBinFileName,
@@ -7,7 +8,6 @@ import {
   decodeServerId,
   encodeLoginBin,
 } from "../src/utils/qrRoleImport.js";
-import { bonProtocol, XCrypto } from "../src/utils/bonProtocol.js";
 
 const combUser = { openid: "oTEST123", unionid: "uTEST" };
 
@@ -20,11 +20,18 @@ test("decodeServerId maps slot bits and server number", () => {
 });
 
 test("bin file name follows the existing identity format", () => {
-  assert.equal(buildBinFileName(makeRole(180, "1234567", "测试角色")), "bin-153服-0-1234567-测试角色.bin");
+  assert.equal(
+    buildBinFileName(makeRole(180, "1234567", "测试角色")),
+    "bin-153服-0-1234567-测试角色.bin",
+  );
 });
 
 test("encoded bin is a valid x-protocol buffer and round-trips", () => {
-  const bin = encodeLoginBin({ platform: "hortor", info: combUser, serverId: 180 });
+  const bin = encodeLoginBin({
+    platform: "hortor",
+    info: combUser,
+    serverId: 180,
+  });
   const u8 = new Uint8Array(bin);
   assert.equal(u8[0], 0x70); // x 协议标记
   assert.equal(u8[1], 0x78);
@@ -36,7 +43,11 @@ test("encoded bin is a valid x-protocol buffer and round-trips", () => {
 });
 
 test("new role gets a pending id for the caller to fill", () => {
-  const result = buildRoleImportPlan(makeRole(180, "1234567", "测试角色"), combUser, []);
+  const result = buildRoleImportPlan(
+    makeRole(180, "1234567", "测试角色"),
+    combUser,
+    [],
+  );
   assert.equal(result.success, true);
   assert.equal(result.plan.isUpdate, false);
   assert.equal(result.plan.id, null);
@@ -47,35 +58,58 @@ test("new role gets a pending id for the caller to fill", () => {
 });
 
 test("existing account is matched by accountKey and its id is reused", () => {
-  const tokens = [{
-    id: "old-id-aaa",
-    name: "测试角色",
-    server: "1530",
-    accountKey: "153:1234567",
-    roleId: "1234567",
-    wsUrl: "wss://keep-this",
-  }];
-  const result = buildRoleImportPlan(makeRole(180, "1234567", "测试角色"), combUser, tokens);
+  const tokens = [
+    {
+      id: "old-id-aaa",
+      name: "测试角色",
+      server: "1530",
+      accountKey: "153:1234567",
+      roleId: "1234567",
+      wsUrl: "wss://keep-this",
+    },
+  ];
+  const result = buildRoleImportPlan(
+    makeRole(180, "1234567", "测试角色"),
+    combUser,
+    tokens,
+  );
   assert.equal(result.success, true);
   assert.equal(result.plan.isUpdate, true);
-  assert.equal(result.plan.id, "old-id-aaa", "scheduled tasks keep referencing the same id");
+  assert.equal(
+    result.plan.id,
+    "old-id-aaa",
+    "scheduled tasks keep referencing the same id",
+  );
   assert.equal(result.plan.wsUrl, "wss://keep-this");
 });
 
 test("legacy account without accountKey is still matched by roleId+server", () => {
-  const tokens = [{
-    id: "legacy-id",
-    name: "测试角色",
-    server: "1530",
-    roleId: "1234567",
-  }];
-  const result = buildRoleImportPlan(makeRole(180, "1234567", "测试角色"), combUser, tokens);
+  const tokens = [
+    {
+      id: "legacy-id",
+      name: "测试角色",
+      server: "1530",
+      roleId: "1234567",
+    },
+  ];
+  const result = buildRoleImportPlan(
+    makeRole(180, "1234567", "测试角色"),
+    combUser,
+    tokens,
+  );
   assert.equal(result.plan.id, "legacy-id");
   assert.equal(result.plan.isUpdate, true);
 });
 
 test("batch handles mix of new, existing and invalid roles", () => {
-  const tokens = [{ id: "keep", accountKey: "153:1234567", roleId: "1234567", server: "1530" }];
+  const tokens = [
+    {
+      id: "keep",
+      accountKey: "153:1234567",
+      roleId: "1234567",
+      server: "1530",
+    },
+  ];
   const roles = [
     makeRole(180, "1234567", "已存在"),
     makeRole(180, "7654321", "新角色"),

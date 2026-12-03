@@ -213,8 +213,8 @@ export function createTasksStore(deps) {
         tokenStatus.value[tokenId] = "failed";
       } finally {
         if (ownsSlot) {
-        tokenStore.closeWebSocketConnection(tokenId);
-        releaseConnectionSlot();
+          tokenStore.closeWebSocketConnection(tokenId);
+          releaseConnectionSlot();
         }
         addLog({
           time: new Date().toLocaleTimeString(),
@@ -321,8 +321,8 @@ export function createTasksStore(deps) {
         tokenStatus.value[tokenId] = "failed";
       } finally {
         if (ownsSlot) {
-        tokenStore.closeWebSocketConnection(tokenId);
-        releaseConnectionSlot();
+          tokenStore.closeWebSocketConnection(tokenId);
+          releaseConnectionSlot();
         }
         addLog({
           time: new Date().toLocaleTimeString(),
@@ -409,8 +409,8 @@ export function createTasksStore(deps) {
         tokenStatus.value[tokenId] = "failed";
       } finally {
         if (ownsSlot) {
-        tokenStore.closeWebSocketConnection(tokenId);
-        releaseConnectionSlot();
+          tokenStore.closeWebSocketConnection(tokenId);
+          releaseConnectionSlot();
         }
         addLog({
           time: new Date().toLocaleTimeString(),
@@ -468,8 +468,8 @@ export function createTasksStore(deps) {
         tokenStatus.value[tokenId] = "failed";
       } finally {
         if (ownsSlot) {
-        tokenStore.closeWebSocketConnection(tokenId);
-        releaseConnectionSlot();
+          tokenStore.closeWebSocketConnection(tokenId);
+          releaseConnectionSlot();
         }
         addLog({
           time: new Date().toLocaleTimeString(),
@@ -556,8 +556,8 @@ export function createTasksStore(deps) {
         tokenStatus.value[tokenId] = "failed";
       } finally {
         if (ownsSlot) {
-        tokenStore.closeWebSocketConnection(tokenId);
-        releaseConnectionSlot();
+          tokenStore.closeWebSocketConnection(tokenId);
+          releaseConnectionSlot();
         }
         addLog({
           time: new Date().toLocaleTimeString(),

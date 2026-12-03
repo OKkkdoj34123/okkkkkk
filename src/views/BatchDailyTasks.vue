@@ -88,7 +88,9 @@
             <n-button
               type="primary"
               @click="enqueueStartBatch"
-              :disabled="isRunning || taskQueueBusy || selectedTokens.length === 0"
+              :disabled="
+                isRunning || taskQueueBusy || selectedTokens.length === 0
+              "
               size="medium"
             >
               {{ isRunning || taskQueueBusy ? "执行中..." : "开始执行" }}
@@ -96,7 +98,9 @@
             <n-button
               type="warning"
               @click="enqueueStartBatchInGroups"
-              :disabled="isRunning || taskQueueBusy || selectedTokens.length === 0"
+              :disabled="
+                isRunning || taskQueueBusy || selectedTokens.length === 0
+              "
               size="medium"
             >
               分批执行
@@ -738,10 +742,20 @@
                 <span
                   style="margin-left: 12px; font-size: 12px; color: #86909c"
                 >
-                  {{ logs.length }}/{{ batchSettings.maxLogEntries || 1000 }}
+                  {{ filteredLogs.length }} 条
                 </span>
               </div>
               <div class="log-header-controls">
+                <n-radio-group
+                  v-model:value="logSource"
+                  size="small"
+                  class="log-source-switch"
+                >
+                  <n-radio-button value="all">全部</n-radio-button>
+                  <n-radio-button value="push">推关</n-radio-button>
+                  <n-radio-button value="batch">批量日常</n-radio-button>
+                  <n-radio-button value="runtime">定时任务</n-radio-button>
+                </n-radio-group>
                 <n-checkbox v-model:checked="autoScrollLog" size="small">
                   自动滚动
                 </n-checkbox>
@@ -764,13 +778,19 @@
           />
           <div class="log-container" ref="logContainer">
             <div
-              v-for="(log, logIndex) in filteredLogs"
-              :key="logIndex"
+              v-for="log in filteredLogs"
+              :key="log.id"
               class="log-item"
               :class="log.type"
             >
               <span class="time">{{ log.time }}</span>
-              <span class="message">{{ log.message }}</span>
+              <span class="log-source" :class="`source-${log.source}`">{{
+                sourceLabel(log.source)
+              }}</span>
+              <span v-if="log.tokenName" class="log-name"
+                >[{{ log.tokenName }}]</span
+              >
+              <span class="message">{{ log.message || log.msg }}</span>
             </div>
           </div>
         </n-card>
@@ -1901,6 +1921,20 @@
               <n-radio value="daily">每天固定时间</n-radio>
               <n-radio value="cron">Cron表达式</n-radio>
             </n-radio-group>
+          </div>
+          <div class="setting-item">
+            <label class="setting-label">提前暂停</label>
+            <n-input-number
+              v-model:value="taskForm.leadSeconds"
+              :min="0"
+              :max="3600"
+              :step="30"
+              size="small"
+              placeholder="秒"
+            />
+            <span class="setting-hint">
+              定时任务到点前多少秒让推关暂停（0=到点才让）。一场战斗可能几分钟，建议大于最长战斗时长
+            </span>
           </div>
           <div class="setting-item" v-if="taskForm.runType === 'daily'">
             <label class="setting-label">运行时间</label>
@@ -3157,21 +3191,21 @@ import {
   watch,
 } from "vue";
 import { $emit } from "@/stores/events/index.ts";
+import { useGlobalTaskScheduler } from "@/stores/globalTaskScheduler";
+import { LOG_SOURCE, useSharedLogCenter } from "@/stores/sharedLogCenter";
+import { useTaskCoordinator } from "@/stores/taskCoordinator";
 import { gameTokens, tokenGroups, useTokenStore } from "@/stores/tokenStore";
 // Import batch task modules
 import {
   addTaskSaveLog,
   availableTasks,
   bossTimesOptions,
-  chunkTokens,
-  normalizeBatchDelay,
-  normalizeBatchSize,
-  waitWithStop,
   // Constants
   boxTypeOptions,
   calculateMonthProgress,
   calculateNextExecutionTime,
   calculateNextRuns,
+  chunkTokens,
   createTasksApex,
   createTasksArena,
   createTasksBottle,
@@ -3190,9 +3224,11 @@ import {
   formatTimeDifference,
   getTodayStartSec,
   isTodayAvailable,
-  matchesCronExpression,
+  normalizeBatchDelay,
+  normalizeBatchSize,
   pickArenaTargetId,
   validateCronExpression,
+  waitWithStop,
 } from "@/utils/batch";
 import {
   blackMarketItemCatalog,
@@ -3205,11 +3241,14 @@ import { goldItemsConfig, merchantConfig } from "@/utils/dreamConstants";
 
 import { isSameGameValue } from "@/utils/gameValue.js";
 
-import { DEFAULT_WEIRD_TOWER_MAX_CLIMB } from "@/utils/towerClimbLimit.js";
 import { ScheduledTaskQueue } from "@/utils/scheduledTaskQueue.js";
+import { DEFAULT_WEIRD_TOWER_MAX_CLIMB } from "@/utils/towerClimbLimit.js";
+
+defineOptions({ name: "BatchDailyTasks" });
 
 // Initialize token store, message service, and task runner
 const tokenStore = useTokenStore();
+const sharedLogCenter = useSharedLogCenter();
 const message = useMessage();
 const weirdTowerMaxClimb = ref(DEFAULT_WEIRD_TOWER_MAX_CLIMB);
 
@@ -3786,6 +3825,8 @@ const batchSettings = reactive({
   batchIntervalDelay: 0, // 秒
   connectionTimeout: 10000,
   reconnectDelay: 1000,
+  // 单任务超时（分钟）：超时后队列继续下一个，避免卡死阻塞整条队列
+  taskTimeoutMinutes: 60,
   maxLogEntries: 1000,
   // 页面刷新配置
   enableRefresh: false,
@@ -3869,6 +3910,7 @@ const taskForm = reactive({
   runType: "daily", // 'daily' or 'cron'
   runTime: null, // Daily run time (HH:mm format)
   cronExpression: "", // Cron expression for complex scheduling
+  leadSeconds: 0, // 到点前多少秒让推关暂停（联动用）
   selectedTokens: [], // Selected token IDs
   selectedTasks: [], // Selected task function names
   legionApplyTargetId: null, // Target legion for batchApplyLegion
@@ -4061,6 +4103,7 @@ const openTaskModal = () => {
     runType: "daily",
     runTime: undefined,
     cronExpression: "",
+    leadSeconds: 0,
     selectedTokens: [],
     selectedTasks: [],
     legionApplyTargetId: null,
@@ -4097,6 +4140,7 @@ const editTask = (task) => {
     runType: "daily",
     runTime: undefined,
     cronExpression: "",
+    leadSeconds: 0,
     selectedTokens: [],
     selectedTasks: [],
     legionApplyTargetId: null,
@@ -4203,6 +4247,7 @@ const saveTask = () => {
     runType: taskForm.runType,
     runTime: formattedRunTime,
     cronExpression: taskForm.runType === "cron" ? taskForm.cronExpression : "",
+    leadSeconds: Math.max(0, Number(taskForm.leadSeconds) || 0),
     selectedTokens: [...taskForm.selectedTokens],
     selectedTasks: [...taskForm.selectedTasks],
     legionApplyTargetId: Number(taskForm.legionApplyTargetId || 0) || null,
@@ -4605,37 +4650,17 @@ watch(
   },
 );
 
-// Task scheduler variables - moved to component level scope
-const intervalId = ref(null);
-let lastTaskExecution = null;
+// Health check for the global scheduler
 let healthCheckInterval = null;
 const pageLoadTime = Date.now();
 
-// Health check for the scheduler
 const healthCheck = () => {
-  // If interval is not running, restart it
-  if (!intervalId.value) {
+  // 调度已交给全局调度器（App 层常驻），若其意外停止则尝试恢复。
+  if (!globalTaskScheduler.running) {
     console.error(
-      `[${new Date().toISOString()}] Task scheduler interval is not running, restarting...`,
+      `[${new Date().toISOString()}] Global task scheduler is not running, restarting...`,
     );
-    startScheduler();
-  }
-
-  // Add a safety mechanism to prevent isRunning from being stuck
-  if (isRunning.value) {
-    const now = Date.now();
-    const tenMinutesAgo = now - 10 * 60 * 1000; // 10 minutes ago
-    if (lastTaskExecution && lastTaskExecution < tenMinutesAgo) {
-      console.error(
-        `[${new Date().toISOString()}] isRunning has been true for more than 10 minutes, resetting to false`,
-      );
-      isRunning.value = false;
-      addLog({
-        time: new Date().toLocaleTimeString(),
-        message: "=== 检测到任务执行超时，已重置isRunning状态 ===",
-        type: "warning",
-      });
-    }
+    globalTaskScheduler.start();
   }
 
   // Check for page refresh
@@ -4654,99 +4679,6 @@ const healthCheck = () => {
       }
     }
   }
-};
-
-// Start the scheduler
-const startScheduler = () => {
-  // Clear any existing interval first
-  if (intervalId.value) {
-    clearInterval(intervalId.value);
-  }
-
-  // Check every 10 seconds instead of 60 seconds for more timely task execution
-  intervalId.value = setInterval(() => {
-    try {
-      const now = new Date();
-      const currentTime = now.toLocaleTimeString("zh-CN", {
-        hour12: false,
-        hour: "2-digit",
-        minute: "2-digit",
-        second: "2-digit",
-      });
-
-      // Don't skip all tasks if isRunning is true, just skip individual task execution if already running
-      const tasksToRun = scheduledTasks.value.filter((task) => task.enabled);
-
-      if (tasksToRun.length === 0) {
-        return;
-      }
-
-      tasksToRun.forEach((task) => {
-        let shouldRun = false;
-
-        if (task.runType === "daily") {
-          // Check if current time matches the scheduled time
-          const taskTime = task.runTime;
-          const nowTime = now.toLocaleTimeString("zh-CN", {
-            hour12: false,
-            hour: "2-digit",
-            minute: "2-digit",
-          });
-          shouldRun = nowTime === taskTime;
-        } else if (task.runType === "cron") {
-          // Improved cron expression parsing using shared utility
-          try {
-            shouldRun = matchesCronExpression(task.cronExpression, now);
-          } catch (error) {
-            console.error(
-              `[${new Date().toISOString()}] Error parsing cron expression ${task.cronExpression}:`,
-              error,
-            );
-            addLog({
-              time: currentTime,
-              message: `=== 解析定时任务 ${task.name} 的Cron表达式失败: ${error.message} ===`,
-              type: "error",
-            });
-            return;
-          }
-        }
-
-        if (shouldRun) {
-          // Check if the task was already executed in the last minute to avoid duplicate execution
-          const taskExecutionKey = `${task.id}_${now.getDate()}_${now.getHours()}_${now.getMinutes()}`;
-          const lastExecutionKey = localStorage.getItem(
-            `lastTaskExecution_${task.id}`,
-          );
-
-          if (lastExecutionKey !== taskExecutionKey) {
-            // Update last execution time
-            localStorage.setItem(
-              `lastTaskExecution_${task.id}`,
-              taskExecutionKey,
-            );
-
-            // Queue the task so overlapping schedules run one after another
-            lastTaskExecution = Date.now();
-            enqueueScheduledTask(task);
-          } else {
-            // Only log once per minute to avoid spamming logs
-            // But since we check every 10s, this might log multiple times if we don't track logged state
-            // For now, we can skip logging "already executed" to keep logs clean
-          }
-        }
-      });
-    } catch (error) {
-      console.error(
-        `[${new Date().toISOString()}] Error in task scheduler:`,
-        error,
-      );
-      addLog({
-        time: new Date().toLocaleTimeString(),
-        message: `=== 定时任务调度服务发生错误: ${error.message} ===`,
-        type: "error",
-      });
-    }
-  }, 10000); // Check every 10 seconds
 };
 
 // Token刷新等待处理函数
@@ -4779,21 +4711,8 @@ onBeforeUnmount(() => {
   // 移除Token刷新等待事件监听
   $emit.off("token:refresh:waiting", handleTokenRefreshWaiting);
 
-  // 清空排队中的定时任务（正在执行的由 shouldStop 处理）
-  if (scheduledTaskQueue.size > 0) {
-    scheduledTaskQueue.clear();
-  }
-
-  // Cleanup task scheduler intervals
-  if (intervalId.value) {
-    clearInterval(intervalId.value);
-    intervalId.value = null;
-    addLog({
-      time: new Date().toLocaleTimeString(),
-      message: "=== 定时任务调度服务已停止 ===",
-      type: "info",
-    });
-  }
+  // 调度已全局化：组件卸载时不清空队列、不注销 trigger，
+  // 让已入队的定时任务在离开本页后仍可执行（推关页同样生效）。
 
   if (healthCheckInterval) {
     clearInterval(healthCheckInterval);
@@ -4802,6 +4721,9 @@ onBeforeUnmount(() => {
 });
 
 // Task scheduler - ensure it runs properly
+// 最小版本改造：到点触发交给全局调度器（App 层常驻），本页只注册执行回调。
+// 这样用户在「主线推关」页时定时任务依然能到点执行。
+const globalTaskScheduler = useGlobalTaskScheduler();
 const scheduleTaskExecution = () => {
   // Log the start of the scheduler
   addLog({
@@ -4810,8 +4732,10 @@ const scheduleTaskExecution = () => {
     type: "info",
   });
 
-  // Start the scheduler
-  startScheduler();
+  // 定时任务的 trigger 由 App 层的 batchTaskRuntime 统一注册（应用启动即装配），
+  // 这样即使直接打开推关页、从未访问本页，定时任务也能到点执行。
+  // 本页不再重复注册，避免覆盖引擎、造成双队列。
+  // 本页的「立即执行」按钮仍走自己的 enqueueScheduledTask（手动操作，与后台引擎互不冲突）。
 
   // Health check every 5 minutes instead of 1 hour for more frequent safety checks
   if (healthCheckInterval) {
@@ -4965,10 +4889,16 @@ const verifyTaskDependencies = async (task) => {
  * 定时任务串行队列：到点的任务先入队，前一个跑完再执行下一个，
  * 避免多个任务并发改写 selectedTokens 造成账号串台/连接冲突。
  */
-const scheduledTaskQueue = new ScheduledTaskQueue(async (task) => {
-  // 统一执行入队任务自带的回调（定时任务 / 开始执行 / 分批执行）
-  await task.run();
-});
+const scheduledTaskQueue = new ScheduledTaskQueue(
+  async (task) => {
+    // 统一执行入队任务自带的回调（定时任务 / 开始执行 / 分批执行）
+    await task.run();
+  },
+  {
+    taskTimeoutMs:
+      Math.max(1, Number(batchSettings.taskTimeoutMinutes) || 60) * 60 * 1000,
+  },
+);
 scheduledTaskQueue.onChange((event, detail) => {
   // 同步队列忙碌状态，让手动执行按钮在排队期间也保持禁用
   taskQueueBusy.value = scheduledTaskQueue.busy || scheduledTaskQueue.size > 0;
@@ -4989,6 +4919,12 @@ scheduledTaskQueue.onChange((event, detail) => {
       time: new Date().toLocaleTimeString(),
       message: `=== 已清空 ${detail.removed} 个排队中的任务 ===`,
       type: "info",
+    });
+  } else if (event === "timeout") {
+    addLog({
+      time: new Date().toLocaleTimeString(),
+      message: `=== 任务 ${detail.task.name} 超时，队列已跳过继续执行后续任务 ===`,
+      type: "error",
     });
   }
 });
@@ -5024,7 +4960,8 @@ const waitForTaskCompletion = (taskId) =>
         detail?.task?.id === taskId
       ) {
         off();
-        if (event === "failed") reject(detail.error || new Error("任务执行失败"));
+        if (event === "failed")
+          reject(detail.error || new Error("任务执行失败"));
         else resolve();
         return;
       }
@@ -5087,6 +5024,24 @@ const executeScheduledTask = async (task) => {
       return;
     }
 
+    // 账号占用协调：只对【正在推关】的账号请求让出。
+    // 未推关的账号（例如定时任务选了 A/B/C，但只有 A/C 在推关）不会被阻塞，
+    // 定时任务可立即在 B 上执行——这就是账号级联动粒度。
+    // 等待有上限（YIELD_TIMEOUT），超时则照常执行。
+    const coordinator = useTaskCoordinator();
+    const YIELD_TIMEOUT = 90000; // 最长等待 90 秒（一场战斗通常几十秒）
+    availableTokens.forEach((tokenId) => {
+      coordinator.requestForScheduled(tokenId);
+      // 引用计数：声明定时任务使用该账号的连接，避免推关停止时误关
+      tokenStore.acquireConnection(tokenId, "scheduled");
+    });
+    const yieldStart = Date.now();
+    while (Date.now() - yieldStart < YIELD_TIMEOUT) {
+      const pending = coordinator.pendingHandoff(availableTokens);
+      if (pending.length === 0) break;
+      await new Promise((resolve) => setTimeout(resolve, 200));
+    }
+
     // 按分批延迟设置切分账号；未启用时整批执行，保持原有行为。
     const batches = task.batchDelayEnabled
       ? chunkTokens(availableTokens, normalizeBatchSize(task.batchSize))
@@ -5124,94 +5079,94 @@ const executeScheduledTask = async (task) => {
 
       // Task types share account connections and run state; account-level concurrency stays inside each task.
       for (const taskName of task.selectedTasks) {
-      if (shouldStop.value) break;
+        if (shouldStop.value) break;
 
-      if (
-        ["batchbaoku45", "batchbaoku13"].includes(taskName) &&
-        !isbaokuActivityOpen.value
-      ) {
-        addLog({
-          time: new Date().toLocaleTimeString(),
-          message: `跳过任务: ${availableTasks.find((t) => t.value === taskName)?.label || taskName} (不在宝库开放时间)`,
-          type: "warning",
-        });
-        continue;
-      }
+        if (
+          ["batchbaoku45", "batchbaoku13"].includes(taskName) &&
+          !isbaokuActivityOpen.value
+        ) {
+          addLog({
+            time: new Date().toLocaleTimeString(),
+            message: `跳过任务: ${availableTasks.find((t) => t.value === taskName)?.label || taskName} (不在宝库开放时间)`,
+            type: "warning",
+          });
+          continue;
+        }
 
-      if (
-        ["batchmengjing", "batchBuyDreamItems"].includes(taskName) &&
-        !ismengjingActivityOpen.value
-      ) {
-        addLog({
-          time: new Date().toLocaleTimeString(),
-          message: `跳过任务: ${availableTasks.find((t) => t.value === taskName)?.label || taskName} (不在梦境开放时间)`,
-          type: "warning",
-        });
-        continue;
-      }
+        if (
+          ["batchmengjing", "batchBuyDreamItems"].includes(taskName) &&
+          !ismengjingActivityOpen.value
+        ) {
+          addLog({
+            time: new Date().toLocaleTimeString(),
+            message: `跳过任务: ${availableTasks.find((t) => t.value === taskName)?.label || taskName} (不在梦境开放时间)`,
+            type: "warning",
+          });
+          continue;
+        }
 
-      if (
-        ["batchTopUpArena", "batcharenafight"].includes(taskName) &&
-        !isarenaActivityOpen.value
-      ) {
-        addLog({
-          time: new Date().toLocaleTimeString(),
-          message: `跳过任务: ${availableTasks.find((t) => t.value === taskName)?.label || taskName} (不在竞技场开放时间)`,
-          type: "warning",
-        });
-        continue;
-      }
+        if (
+          ["batchTopUpArena", "batcharenafight"].includes(taskName) &&
+          !isarenaActivityOpen.value
+        ) {
+          addLog({
+            time: new Date().toLocaleTimeString(),
+            message: `跳过任务: ${availableTasks.find((t) => t.value === taskName)?.label || taskName} (不在竞技场开放时间)`,
+            type: "warning",
+          });
+          continue;
+        }
 
-      if (
-        [
-          "climbWeirdTower",
-          "batchUseItems",
-          "batchMergeItems",
-          "batchClaimFreeEnergy",
-        ].includes(taskName) &&
-        !isWeirdTowerActivityOpen.value
-      ) {
-        addLog({
-          time: new Date().toLocaleTimeString(),
-          message: `跳过任务: ${availableTasks.find((t) => t.value === taskName)?.label || taskName} (不在怪异塔开放时间)`,
-          type: "warning",
-        });
-        continue;
-      }
-
-      addLog({
-        time: new Date().toLocaleTimeString(),
-        message: `执行任务: ${availableTasks.find((t) => t.value === taskName)?.label || taskName}`,
-        type: "info",
-      });
-
-      // Call the task function dynamically
-      const taskFunction = getScheduledTask(taskName);
-      if (typeof taskFunction === "function") {
-        // For batch operations, pass isScheduledTask = true
-        // 具体的batch任务函数内部会使用ensureConnection管理并行连接
         if (
           [
-            "batchOpenBox",
-            "batchOpenBoxByPoints",
-            "batchFish",
-            "batchRecruit",
-            "batchLegacyGiftSendEnhanced",
-          ].includes(taskName)
+            "climbWeirdTower",
+            "batchUseItems",
+            "batchMergeItems",
+            "batchClaimFreeEnergy",
+          ].includes(taskName) &&
+          !isWeirdTowerActivityOpen.value
         ) {
-          await taskFunction(true);
-        } else if (taskName === "batchApplyLegion") {
-          await taskFunction(task.legionApplyTargetId);
-        } else {
-          await taskFunction();
+          addLog({
+            time: new Date().toLocaleTimeString(),
+            message: `跳过任务: ${availableTasks.find((t) => t.value === taskName)?.label || taskName} (不在怪异塔开放时间)`,
+            type: "warning",
+          });
+          continue;
         }
-      } else {
+
         addLog({
           time: new Date().toLocaleTimeString(),
-          message: `任务函数不存在: ${taskName}`,
-          type: "error",
+          message: `执行任务: ${availableTasks.find((t) => t.value === taskName)?.label || taskName}`,
+          type: "info",
         });
-      }
+
+        // Call the task function dynamically
+        const taskFunction = getScheduledTask(taskName);
+        if (typeof taskFunction === "function") {
+          // For batch operations, pass isScheduledTask = true
+          // 具体的batch任务函数内部会使用ensureConnection管理并行连接
+          if (
+            [
+              "batchOpenBox",
+              "batchOpenBoxByPoints",
+              "batchFish",
+              "batchRecruit",
+              "batchLegacyGiftSendEnhanced",
+            ].includes(taskName)
+          ) {
+            await taskFunction(true);
+          } else if (taskName === "batchApplyLegion") {
+            await taskFunction(task.legionApplyTargetId);
+          } else {
+            await taskFunction();
+          }
+        } else {
+          addLog({
+            time: new Date().toLocaleTimeString(),
+            message: `任务函数不存在: ${taskName}`,
+            type: "error",
+          });
+        }
       }
     }
 
@@ -5230,6 +5185,14 @@ const executeScheduledTask = async (task) => {
       `[${new Date().toISOString()}] Error executing scheduled task ${task.name}:`,
       error,
     );
+  } finally {
+    // 定时任务结束：释放账号占用，推关侧据此自动恢复
+    const coordinator = useTaskCoordinator();
+    availableTokens.forEach((tokenId) => {
+      coordinator.releaseFromScheduled(tokenId);
+      // 释放连接引用：只有另一使用者（推关）也不用了才真正关闭
+      tokenStore.releaseConnection(tokenId, "scheduled");
+    });
   }
 };
 
@@ -5905,15 +5868,25 @@ const logs = ref([]);
 const logContainer = ref(null);
 const autoScrollLog = ref(true);
 const filterErrorsOnly = ref(false);
+// 日志来源筛选：与推关页共享全局日志中心
+const logSource = ref("all");
+const sourceLabel = (source) =>
+  ({ push: "推关", batch: "日常", runtime: "定时" })[source] ||
+  source ||
+  "其他";
+
 const errorCount = computed(() => {
-  return logs.value.filter((log) => log.type === "error").length;
+  return sharedLogCenter
+    .bySource(logSource.value)
+    .filter((log) => log.type === "error").length;
 });
 
 const filteredLogs = computed(() => {
+  let list = sharedLogCenter.bySource(logSource.value);
   if (filterErrorsOnly.value) {
-    return logs.value.filter((log) => log.type === "error");
+    list = list.filter((log) => log.type === "error");
   }
-  return logs.value;
+  return list;
 });
 
 const currentRunningTokenName = computed(() => {
@@ -6128,6 +6101,7 @@ const getValidGroupTokenIds = (groupId) => {
 const addLog = (log) => {
   // 添加日志数据到数组
   logs.value.push(log);
+  sharedLogCenter.append({ ...log, source: LOG_SOURCE.BATCH });
 
   // 限制logs数组大小，防止内存占用过大
   const maxLogEntries = batchSettings.maxLogEntries || 1000;
@@ -6159,6 +6133,22 @@ const addLog = (log) => {
   });
 };
 
+// 日志内容或来源变化时自动滚到底（覆盖其他页面写入的推关/定时日志）
+watch(
+  () => [filteredLogs.value.length, logSource.value, filterErrorsOnly.value],
+  () => {
+    if (!autoScrollLog.value) return;
+    nextTick(() => {
+      try {
+        if (logContainer.value) {
+          logContainer.value.scrollTop = logContainer.value.scrollHeight;
+        }
+      } catch (error) {
+        console.warn("Failed to scroll log container:", error);
+      }
+    });
+  },
+);
 watch(autoScrollLog, (newValue) => {
   if (newValue && logContainer.value) {
     nextTick(() => {
@@ -6173,12 +6163,15 @@ watch(autoScrollLog, (newValue) => {
 });
 
 const copyLogs = () => {
-  if (logs.value.length === 0) {
+  if (filteredLogs.value.length === 0) {
     message.warning("没有可复制的日志");
     return;
   }
-  const logText = logs.value
-    .map((log) => `${log.time} ${log.message}`)
+  const logText = filteredLogs.value
+    .map(
+      (log) =>
+        `${log.time} [${sourceLabel(log.source)}] ${log.tokenName ? `[${log.tokenName}] ` : ""}${log.message || log.msg}`,
+    )
     .join("\n");
   navigator.clipboard
     .writeText(logText)
@@ -6192,7 +6185,10 @@ const copyLogs = () => {
 
 const clearLogs = () => {
   logs.value = [];
-  message.success("日志已清空");
+  sharedLogCenter.clear(logSource.value === "all" ? "all" : logSource.value);
+  message.success(
+    logSource.value === "all" ? "日志已清空" : "已清空当前来源的日志",
+  );
 };
 
 const waitForConnection = async (
@@ -6942,6 +6938,36 @@ const stopBatch = () => {
 
 .log-item.info {
   color: #333;
+}
+
+.log-source {
+  display: inline-block;
+  margin: 0 6px;
+  padding: 0 4px;
+  border-radius: 3px;
+  font-size: 11px;
+  font-weight: 600;
+}
+.source-push {
+  background: #e8f3ff;
+  color: #1677ff;
+}
+.source-batch {
+  background: #eaf7ee;
+  color: #18a058;
+}
+.source-runtime {
+  background: #fff3e0;
+  color: #d97706;
+}
+
+.log-name {
+  margin-right: 6px;
+  opacity: 0.85;
+}
+
+.log-source-switch {
+  margin-right: 8px;
 }
 
 .time {

@@ -18,7 +18,11 @@ export const parseInputBytes = (input) => {
 
   // 1) hex：全由 0-9a-fA-F 及分隔符组成，且长度合理
   const hexish = raw.replace(/0x/gi, "").replace(/[\s,_-]/g, "");
-  if (/^[0-9a-f]+$/i.test(hexish) && hexish.length % 2 === 0 && hexish.length >= 4) {
+  if (
+    /^[0-9a-f]+$/i.test(hexish) &&
+    hexish.length % 2 === 0 &&
+    hexish.length >= 4
+  ) {
     const out = new Uint8Array(hexish.length / 2);
     for (let i = 0; i < out.length; i++) {
       out[i] = Number.parseInt(hexish.slice(i * 2, i * 2 + 2), 16);
@@ -29,7 +33,11 @@ export const parseInputBytes = (input) => {
   // 2) base64：典型字符集，长度 >= 4；允许无 padding（如 aGVsbG8）。
   //    合法 base64 长度 mod 4 不可能为 1（据此排除 "hello" 这类普通文本误判）。
   //    纯数字/纯 a-f 字符串已在上面按 hex 处理，不会误入这里。
-  if (/^[A-Z0-9+/]+={0,2}$/i.test(raw) && raw.length >= 4 && raw.length % 4 !== 1) {
+  if (
+    /^[A-Z0-9+/]+={0,2}$/i.test(raw) &&
+    raw.length >= 4 &&
+    raw.length % 4 !== 1
+  ) {
     const padded = raw + "=".repeat((4 - (raw.length % 4)) % 4);
     if (typeof atob !== "undefined") {
       const bin = atob(padded);
@@ -60,7 +68,7 @@ export const detectScheme = (bytes) => {
 
 /**
  * 自动解密 + BON 解码。
- * @returns {{scheme:string, ok:boolean, data?:any, decodedBytes?:Uint8Array, error?:string}}
+ * @returns {{scheme:string, ok:boolean, data?:any, decodedBytes?:Uint8Array, error?:string}} 解码结果与状态信息
  */
 export const inspectProtocol = (input) => {
   try {
@@ -88,7 +96,11 @@ export const inspectProtocol = (input) => {
     }
     return { scheme, ok: true, data, decodedBytes: plain };
   } catch (error) {
-    return { scheme: "unknown", ok: false, error: error?.message || String(error) };
+    return {
+      scheme: "unknown",
+      ok: false,
+      error: error?.message || String(error),
+    };
   }
 };
 

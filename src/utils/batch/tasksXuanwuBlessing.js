@@ -339,8 +339,8 @@ export function createTasksXuanwuBlessing(deps) {
         );
       } finally {
         if (ownsSlot) {
-        tokenStore.closeWebSocketConnection(tokenId);
-        releaseConnectionSlot();
+          tokenStore.closeWebSocketConnection(tokenId);
+          releaseConnectionSlot();
         }
         log(`${token.name} 连接已关闭`);
       }

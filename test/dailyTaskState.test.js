@@ -308,7 +308,10 @@ test("a server version missing from the CDN falls back to the official manifest"
   // The fallback result is cached under the game-reported version, so the
   // failing lookup is not repeated on the next run.
   urls.length = 0;
-  assert.equal(await loadDailyTaskConfig(store, "stale-server", fetchConfig), config);
+  assert.equal(
+    await loadDailyTaskConfig(store, "stale-server", fetchConfig),
+    config,
+  );
   assert.deepEqual(urls, []);
 });
 

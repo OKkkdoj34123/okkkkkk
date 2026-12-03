@@ -1,8 +1,20 @@
 {
   "name": "xyzw-token-manager",
-  "version": "2.0.0",
   "type": "module",
+  "version": "2.0.0",
+  "packageManager": "pnpm@10.19.0",
   "description": "XYZW游戏Token管理器 - 支持Base64导入和WebSocket连接管理",
+  "author": "XYZW Team",
+  "license": "CC-BY-NC-SA-4.0",
+  "keywords": [
+    "vue",
+    "token-management",
+    "websocket",
+    "base64",
+    "game-automation",
+    "xyzw",
+    "frontend"
+  ],
   "main": "src/main.js",
   "scripts": {
     "testr": "node ./test/roleToken.js",
@@ -56,17 +68,5 @@
     "unplugin-vue-components": "^28.4.1",
     "unplugin-vue-router": "^0.8.8",
     "vite": "^5.4.11"
-  },
-  "keywords": [
-    "vue",
-    "token-management",
-    "websocket",
-    "base64",
-    "game-automation",
-    "xyzw",
-    "frontend"
-  ],
-  "author": "XYZW Team",
-  "license": "CC-BY-NC-SA-4.0",
-  "packageManager": "pnpm@10.19.0"
+  }
 }

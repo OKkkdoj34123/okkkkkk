@@ -1,0 +1,459 @@
+/**
+ * 后台定时任务执行引擎（headless runtime）。
+ *
+ * 目的：让「定时任务」不依赖 BatchDailyTasks 页面即可执行。
+ * 之前 trigger 注册在 BatchDailyTasks 的 onMounted 里——如果用户直接打开
+ * 推关页、从未访问批量日常页，调度器到点会静默空转。本引擎在 App 启动时
+ * 装配并注册唯一的 trigger，因此单个网页即可同时跑推关 + 定时任务。
+ *
+ * 引擎复用 src/utils/batch 下现成的 39 个任务工厂，持有自己一套状态 ref，
+ * 与页面组件相互独立（不会双队列：components 侧的 trigger 注册已改为委托本引擎）。
+ * 连接使用模块级共享 connectionQueue（connectionManager.js），保证并发上限一致。
+ */
+import { createDiscreteApi } from "naive-ui";
+import { defineStore } from "pinia";
+import { computed, nextTick, reactive, ref } from "vue";
+import { LOG_SOURCE, useSharedLogCenter } from "@/stores/sharedLogCenter";
+import {
+  calculateMonthProgress,
+  chunkTokens,
+  createTasksApex,
+  createTasksArena,
+  createTasksBottle,
+  createTasksCampChallenge,
+  createTasksDungeon,
+  createTasksFootball,
+  createTasksHangUp,
+  createTasksItem,
+  createTasksLegacy,
+  createTasksStore,
+  createTasksTower,
+  createTasksXuanwuBlessing,
+  getTodayStartSec,
+  isTodayAvailable,
+  normalizeBatchDelay,
+  normalizeBatchSize,
+  pickArenaTargetId,
+  waitWithStop,
+} from "@/utils/batch";
+import {
+  connectionQueue,
+  createConnectionManager,
+} from "@/utils/batch/connectionManager";
+import { DailyTaskRunner } from "@/utils/dailyTaskRunner";
+import { ScheduledTaskQueue } from "@/utils/scheduledTaskQueue";
+
+const DEFAULT_BATCH_SETTINGS = {
+  commandDelay: 500,
+  taskDelay: 500,
+  actionDelay: 300,
+  battleDelay: 500,
+  refreshDelay: 1000,
+  longDelay: 3000,
+  maxActive: 2,
+  connectionTimeout: 10000,
+  reconnectDelay: 1000,
+  taskTimeoutMinutes: 60,
+  maxLogEntries: 1000,
+};
+
+const loadBatchSettings = () => {
+  try {
+    const raw = localStorage.getItem("batchSettings");
+    return { ...DEFAULT_BATCH_SETTINGS, ...(raw ? JSON.parse(raw) : {}) };
+  } catch {
+    return { ...DEFAULT_BATCH_SETTINGS };
+  }
+};
+
+const loadSettings = (tokenId) => {
+  const defaults = {
+    arenaFormation: 1,
+    towerFormation: 1,
+    bossFormation: 1,
+    bossTimes: 2,
+    claimBottle: true,
+    payRecruit: true,
+    openBox: true,
+    arenaEnable: true,
+    claimHangUp: true,
+    claimEmail: true,
+    blackMarketPurchase: true,
+  };
+  try {
+    const raw = localStorage.getItem(`daily-settings:${tokenId}`);
+    return raw ? { ...defaults, ...JSON.parse(raw) } : defaults;
+  } catch {
+    return defaults;
+  }
+};
+
+export const useBatchTaskRuntime = defineStore("batchTaskRuntime", () => {
+  const bootstrapped = ref(false);
+
+  // 运行时状态（引擎自有，与页面组件隔离）
+  const selectedTokens = ref([]);
+  const tokenStatus = ref({});
+  const isRunning = ref(false);
+  const shouldStop = ref(false);
+  const currentRunningTokenId = ref(null);
+  const logs = ref([]);
+  const batchSettings = reactive(loadBatchSettings());
+  const currentSettings = ref({});
+  const helperSettings = reactive({});
+  const recipientIdInput = ref("");
+  const recipientInfo = ref(null);
+  const securityPassword = ref("");
+  const giftQuantity = ref(1);
+  const weirdTowerMaxClimb = ref(100);
+  const logContainer = ref(null);
+  const autoScrollLog = ref(true);
+
+  // 脱离 provider 的 message（headless 场景无 n-message-provider 上下文）
+  const { message } = createDiscreteApi(["message"]);
+
+  let tokenStore = null;
+  let taskCoordinator = null;
+  let globalScheduler = null;
+
+  const tokens = computed(() => tokenStore?.gameTokens || []);
+
+  const sharedLogCenter = useSharedLogCenter();
+  const addLog = (log) => {
+    logs.value.push(log);
+    sharedLogCenter.append({ ...log, source: LOG_SOURCE.RUNTIME });
+    const max = batchSettings.maxLogEntries || 1000;
+    if (logs.value.length > max) logs.value = logs.value.slice(-max);
+  };
+
+  // 连接管理：复用模块级共享队列，保证并发上限与页面一致
+  let connManager = null;
+  const ensureConnection = async (tokenId, maxRetries = 2, onSlotChange) => {
+    const list = tokens.value;
+    const before = connectionQueue.active;
+    await connManager.ensureConnection(tokenId, list, maxRetries);
+    const owned = connectionQueue.active > before;
+    if (typeof onSlotChange === "function") onSlotChange(owned);
+    return owned;
+  };
+  const releaseConnectionSlot = () => connManager.releaseConnectionSlot();
+
+  let deps = null;
+  let taskRegistry = {};
+  let queue = null;
+
+  const buildDeps = () => ({
+    selectedTokens,
+    tokens,
+    tokenStatus,
+    isRunning,
+    shouldStop,
+    ensureConnection,
+    releaseConnectionSlot,
+    connectionQueue,
+    batchSettings,
+    tokenStore,
+    addLog,
+    message,
+    currentRunningTokenId,
+    delayConfig: {
+      command: batchSettings.commandDelay,
+      task: batchSettings.taskDelay,
+      action: batchSettings.actionDelay,
+      battle: batchSettings.battleDelay,
+      refresh: batchSettings.refreshDelay,
+      long: batchSettings.longDelay,
+    },
+    logs,
+    logContainer,
+    autoScrollLog,
+    nextTick,
+    currentSettings,
+    helperSettings,
+    weirdTowerMaxClimb,
+    recipientIdInput,
+    recipientInfo,
+    securityPassword,
+    giftQuantity,
+    pickArenaTargetId,
+    getTodayStartSec,
+    isTodayAvailable,
+    calculateMonthProgress,
+    loadSettings,
+  });
+
+  const buildTaskRegistry = () => {
+    const hangUp = createTasksHangUp(deps);
+    const bottle = createTasksBottle(deps);
+    const tower = createTasksTower(deps);
+    const item = createTasksItem(deps);
+    const dungeon = createTasksDungeon(deps);
+    const arena = createTasksArena(deps);
+    const store = createTasksStore(deps);
+    const legacy = createTasksLegacy(deps);
+    const football = createTasksFootball(deps);
+    const apex = createTasksApex(deps);
+    const camp = createTasksCampChallenge(deps);
+    const xuanwu = createTasksXuanwuBlessing(deps);
+
+    return {
+      ...hangUp,
+      ...bottle,
+      ...tower,
+      ...item,
+      ...dungeon,
+      ...arena,
+      ...store,
+      ...legacy,
+      ...football,
+      ...apex,
+      ...camp,
+      ...xuanwu,
+      startBatch,
+      claimHangUpRewards: hangUp.claimHangUpRewards,
+      batchAddHangUpTime: hangUp.batchAddHangUpTime,
+      resetBottles: bottle.resetBottles,
+      batchlingguanzi: bottle.batchlingguanzi,
+      climbTower: tower.climbTower,
+      climbWeirdTower: tower.climbWeirdTower,
+      batchOpenBox: item.batchOpenBox,
+      batchOpenBoxByPoints: item.batchOpenBoxByPoints,
+      batchFish: item.batchFish,
+      batchRecruit: item.batchRecruit,
+      batcharenafight: arena.batcharenafight,
+      batchLegacyGiftSendEnhanced: legacy.batchLegacyGiftSendEnhanced,
+    };
+  };
+
+  /** 精简版 startBatch：用 DailyTaskRunner 执行日常（定时任务表里的核心任务） */
+  const startBatch = async (options = {}) => {
+    const { tokens: runTokens = null } = options;
+    const tokenList = runTokens ?? selectedTokens.value;
+    if (!tokenList.length) return;
+    isRunning.value = true;
+    shouldStop.value = false;
+    tokenList.forEach((id) => {
+      tokenStatus.value[id] = "waiting";
+    });
+    const promises = tokenList.map(async (tokenId) => {
+      if (shouldStop.value) return;
+      tokenStatus.value[tokenId] = "running";
+      const token = tokens.value.find((t) => t.id === tokenId);
+      if (!token) {
+        tokenStatus.value[tokenId] = "failed";
+        addLog({
+          time: new Date().toLocaleTimeString(),
+          message: "账号已移除，跳过执行",
+          type: "error",
+        });
+        return;
+      }
+      let ownsSlot = false;
+      try {
+        await ensureConnection(tokenId, 2, (owned) => {
+          ownsSlot = owned;
+        });
+        const runner = new DailyTaskRunner(tokenStore, {
+          commandDelay: batchSettings.commandDelay,
+          taskDelay: batchSettings.taskDelay,
+        });
+        await runner.run(tokenId, {
+          shouldStop: () => shouldStop.value,
+          onLog: (log) =>
+            addLog({ ...log, message: `${token.name}: ${log.message}` }),
+        });
+        tokenStatus.value[tokenId] = "completed";
+      } catch (error) {
+        tokenStatus.value[tokenId] = "failed";
+        addLog({
+          time: new Date().toLocaleTimeString(),
+          message: `${token.name}: ${error.message}`,
+          type: error.interrupted ? "warning" : "error",
+        });
+      } finally {
+        if (ownsSlot) {
+          try {
+            tokenStore.closeWebSocketConnection(tokenId);
+          } finally {
+            releaseConnectionSlot();
+          }
+        }
+      }
+    });
+    try {
+      await Promise.all(promises);
+    } finally {
+      isRunning.value = false;
+    }
+  };
+
+  /** 执行单个定时任务 */
+  const executeScheduledTask = async (task) => {
+    addLog({
+      time: new Date().toLocaleTimeString(),
+      message: `=== 开始执行定时任务: ${task.name} ===`,
+      type: "info",
+    });
+    // available 提到 try 外，finally 只释放真正 acquire 的账号，
+    // 避免对已删除账号 releaseConnection 误关别人的连接（P2 #6）
+    const available = (task.selectedTokens || []).filter((id) =>
+      tokens.value.some((t) => t.id === id),
+    );
+    let renewTimer = null; // 执行期握手续期定时器，finally 统一清理
+    try {
+      if (!available.length) return;
+
+      // 账号占用协调：只对正在推关的账号请求 ACK 握手
+      const YIELD_TIMEOUT = 90000;
+      available.forEach((id) => {
+        if (taskCoordinator) taskCoordinator.requestForScheduled(id);
+        tokenStore.acquireConnection(id, "scheduled");
+      });
+      const start = Date.now();
+      while (Date.now() - start < YIELD_TIMEOUT) {
+        const pending = taskCoordinator
+          ? taskCoordinator.pendingHandoff(available)
+          : [];
+        if (!pending.length) break;
+        await new Promise((r) => setTimeout(r, 200));
+      }
+
+      // 执行期心跳：每 2 分钟续期握手，防止长任务超过 TTL 后推关误判已释放
+      renewTimer = taskCoordinator
+        ? setInterval(
+            () => {
+              available.forEach((id) => taskCoordinator.renewHandshake(id));
+            },
+            2 * 60 * 1000,
+          )
+        : null;
+
+      selectedTokens.value = [...available];
+      shouldStop.value = false;
+      const batches = task.batchDelayEnabled
+        ? chunkTokens(available, normalizeBatchSize(task.batchSize))
+        : [available];
+      const delay = task.batchDelayEnabled
+        ? normalizeBatchDelay(task.batchDelaySeconds)
+        : 0;
+
+      for (let i = 0; i < batches.length; i++) {
+        if (i > 0 && delay > 0) {
+          const done = await waitWithStop(delay * 1000, () => shouldStop.value);
+          if (!done) break;
+        }
+        selectedTokens.value = [...batches[i]];
+        for (const name of task.selectedTasks || []) {
+          const fn = taskRegistry[name];
+          if (typeof fn !== "function") {
+            addLog({
+              time: new Date().toLocaleTimeString(),
+              message: `任务函数不存在: ${name}`,
+              type: "error",
+            });
+            continue;
+          }
+          try {
+            if (
+              [
+                "batchOpenBox",
+                "batchOpenBoxByPoints",
+                "batchFish",
+                "batchRecruit",
+                "batchLegacyGiftSendEnhanced",
+              ].includes(name)
+            ) {
+              await fn(true);
+            } else if (name === "batchApplyLegion") {
+              await fn(task.legionApplyTargetId);
+            } else {
+              await fn();
+            }
+          } catch (e) {
+            addLog({
+              time: new Date().toLocaleTimeString(),
+              message: `任务 ${name} 失败: ${e.message}`,
+              type: "error",
+            });
+          }
+        }
+      }
+      addLog({
+        time: new Date().toLocaleTimeString(),
+        message: `=== 定时任务执行完成: ${task.name} ===`,
+        type: "success",
+      });
+    } catch (error) {
+      addLog({
+        time: new Date().toLocaleTimeString(),
+        message: `=== 定时任务执行失败: ${error.message} ===`,
+        type: "error",
+      });
+    } finally {
+      if (renewTimer) clearInterval(renewTimer);
+      available.forEach((id) => {
+        if (taskCoordinator) taskCoordinator.releaseFromScheduled(id);
+        tokenStore.releaseConnection(id, "scheduled");
+      });
+    }
+  };
+
+  /** 应用启动时调用：装配依赖并注册到全局调度器 */
+  const bootstrap = async () => {
+    if (bootstrapped.value) return;
+    const { useTokenStore } = await import("@/stores/tokenStore");
+    const { useTaskCoordinator } = await import("@/stores/taskCoordinator");
+    const { useGlobalTaskScheduler } =
+      await import("@/stores/globalTaskScheduler");
+    tokenStore = useTokenStore();
+    taskCoordinator = useTaskCoordinator();
+    globalScheduler = useGlobalTaskScheduler();
+
+    connManager = createConnectionManager({
+      tokenStore,
+      batchSettings,
+      addLog,
+    });
+    deps = buildDeps();
+    taskRegistry = buildTaskRegistry();
+    queue = new ScheduledTaskQueue(
+      async (task) => {
+        await task.run();
+      },
+      {
+        taskTimeoutMs:
+          Math.max(1, Number(batchSettings.taskTimeoutMinutes) || 60) *
+          60 *
+          1000,
+      },
+    );
+
+    globalScheduler.registerTrigger(
+      (task) => {
+        queue.enqueue({
+          id: `sched:${task.id}`,
+          name: `定时任务 ${task.name}`,
+          run: () => executeScheduledTask(task),
+        });
+      },
+      (msg, type) =>
+        addLog({ time: new Date().toLocaleTimeString(), message: msg, type }),
+    );
+    globalScheduler.registerPreempt((task) => {
+      if (!taskCoordinator.isEnabled()) return;
+      (task.selectedTokens || []).forEach((id) =>
+        taskCoordinator.requestForScheduled(id),
+      );
+    });
+
+    bootstrapped.value = true;
+  };
+
+  return {
+    bootstrapped,
+    logs,
+    batchSettings,
+    bootstrap,
+    executeScheduledTask,
+  };
+});

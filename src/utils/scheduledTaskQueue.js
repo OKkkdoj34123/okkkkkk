@@ -5,19 +5,34 @@
  * 还没跑完，新任务会并发启动，两个任务都会改写 selectedTokens，造成账号
  * 串台、连接冲突。这里把任务改为「排队执行」：到点的任务进入队列，前一个
  * 跑完再跑下一个，保证同一时刻只有一个定时任务在执行。
+ *
+ * 超时保护：单个任务最长执行 taskTimeoutMs（默认 60 分钟），超时后队列
+ * 视为该任务失败并继续下一个，避免一个卡死的任务让整条队列（含恢复推关
+ * 的信号）永久阻塞。注意 JS 无法强制中断 async 函数，超时任务本身可能仍在
+ * 后台运行，但不再阻塞队列。
  */
+
+/** 默认单任务超时：60 分钟 */
+export const DEFAULT_TASK_TIMEOUT_MS = 60 * 60 * 1000;
 
 export class ScheduledTaskQueue {
   /**
    * @param {Function} executor async (task) => result，实际执行单个任务的函数
+   * @param {{taskTimeoutMs?:number}} options 队列选项
    */
-  constructor(executor) {
+  constructor(executor, options = {}) {
     this.executor = executor;
+    this.taskTimeoutMs =
+      Number.isFinite(options.taskTimeoutMs) && options.taskTimeoutMs > 0
+        ? options.taskTimeoutMs
+        : DEFAULT_TASK_TIMEOUT_MS;
     this.queue = [];
     this.running = false;
     this.currentTask = null;
     /** @type {Array<Function>} 状态变化监听器 */
     this.listeners = [];
+    /** 当前任务是否超时（用于区分 completed / timeout） */
+    this.currentTimedOut = false;
   }
 
   onChange(listener) {
@@ -52,7 +67,7 @@ export class ScheduledTaskQueue {
   /**
    * 把任务加入队列。同一 task.id 已在队列（含正在执行）时不重复入队，
    * 避免一个长任务被多次触发后堆积一堆相同任务。
-   * @returns {{enqueued:boolean, reason?:string, position?:number}}
+   * @returns {{enqueued:boolean, reason?:string, position?:number}} 入队结果
    */
   enqueue(task) {
     if (!task || task.id === undefined || task.id === null) {
@@ -80,14 +95,38 @@ export class ScheduledTaskQueue {
       while (this.queue.length > 0) {
         const task = this.queue.shift();
         this.currentTask = task;
+        this.currentTimedOut = false;
         this._notify("start", { task, remaining: this.queue.length });
+
+        let timer = null;
         try {
-          await this.executor(task);
-          this._notify("completed", { task, remaining: this.queue.length });
+          const work = Promise.resolve().then(() => this.executor(task));
+          const timeout = new Promise((_, reject) => {
+            timer = setTimeout(() => {
+              this.currentTimedOut = true;
+              reject(
+                new Error(
+                  `任务执行超时（${this.taskTimeoutMs}ms）: ${task.name || task.id}`,
+                ),
+              );
+            }, this.taskTimeoutMs);
+          });
+          await Promise.race([work, timeout]);
+          if (this.currentTimedOut) {
+            this._notify("timeout", { task, remaining: this.queue.length });
+          } else {
+            this._notify("completed", { task, remaining: this.queue.length });
+          }
         } catch (error) {
-          this._notify("failed", { task, error, remaining: this.queue.length });
+          this._notify(this.currentTimedOut ? "timeout" : "failed", {
+            task,
+            error,
+            remaining: this.queue.length,
+          });
         } finally {
+          if (timer) clearTimeout(timer);
           this.currentTask = null;
+          this.currentTimedOut = false;
         }
       }
     } finally {

@@ -1,14 +1,18 @@
 import assert from "node:assert/strict";
+import { Buffer } from "node:buffer";
 import { test } from "node:test";
+import { bonProtocol, LXCrypto, XCrypto } from "../src/utils/bonProtocol.js";
 import {
   detectScheme,
   formatInspectedData,
   inspectProtocol,
   parseInputBytes,
 } from "../src/utils/protocolInspector.js";
-import { bonProtocol, XCrypto, LXCrypto } from "../src/utils/bonProtocol.js";
 
-const toHex = (u8) => Array.from(u8).map((b) => b.toString(16).padStart(2, "0")).join("");
+const toHex = (u8) =>
+  Array.from(u8)
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
 
 test("detectScheme identifies lx / x / xtm / plain", () => {
   assert.equal(detectScheme(new Uint8Array([0x70, 0x6c, 0, 0])), "lx");
@@ -21,10 +25,19 @@ test("detectScheme identifies lx / x / xtm / plain", () => {
 test("parseInputBytes handles hex, base64 and plain text", () => {
   assert.equal(toHex(parseInputBytes("70 78 ab cd")), "7078abcd");
   assert.equal(toHex(parseInputBytes("0x70,0x78")), "7078");
-  assert.deepEqual(Array.from(parseInputBytes("aGVsbG8=")), Array.from(Buffer.from("hello")));
+  assert.deepEqual(
+    Array.from(parseInputBytes("aGVsbG8=")),
+    Array.from(Buffer.from("hello")),
+  );
   // 无 padding 的合法 base64（长度非 4 的倍数）也应正确解码
-  assert.deepEqual(Array.from(parseInputBytes("aGVsbG8")), Array.from(Buffer.from("hello")));
-  assert.deepEqual(Array.from(parseInputBytes("hello")), Array.from(Buffer.from("hello", "utf8")));
+  assert.deepEqual(
+    Array.from(parseInputBytes("aGVsbG8")),
+    Array.from(Buffer.from("hello")),
+  );
+  assert.deepEqual(
+    Array.from(parseInputBytes("hello")),
+    Array.from(Buffer.from("hello", "utf8")),
+  );
 });
 
 test("inspectProtocol auto-decrypts x-encrypted BON data from hex", () => {

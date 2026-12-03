@@ -153,8 +153,8 @@ export function createTasksFootball(deps) {
         });
       } finally {
         if (ownsSlot) {
-        tokenStore.closeWebSocketConnection(tokenId);
-        releaseConnectionSlot();
+          tokenStore.closeWebSocketConnection(tokenId);
+          releaseConnectionSlot();
         }
         addLog({
           time: new Date().toLocaleTimeString(),

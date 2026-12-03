@@ -141,7 +141,9 @@ test("stop while waiting for a connection slot does not acquire a slot", async (
 });
 
 test("daily batch reconnects and resumes after a transient disconnect", async () => {
-  const disconnect = new Error("WebSocket 已断开，停止执行并等待重新查询服务器状态");
+  const disconnect = new Error(
+    "WebSocket 已断开，停止执行并等待重新查询服务器状态",
+  );
   disconnect.interrupted = true;
   const f = fixture({
     connected: false,
@@ -149,7 +151,11 @@ test("daily batch reconnects and resumes after a transient disconnect", async ()
     runOutcomes: [disconnect, { incomplete: 0 }],
   });
   await f.startBatch();
-  assert.equal(f.state.runs, 2, "runner should be invoked twice: after disconnect and after reconnect");
+  assert.equal(
+    f.state.runs,
+    2,
+    "runner should be invoked twice: after disconnect and after reconnect",
+  );
   assert.equal(f.context.tokenStatus.value["account-a"], "completed");
   assert.ok(
     f.logs.some((log) => /自动重连并补差/.test(log.message)),

@@ -102,6 +102,9 @@ export const tokenGroups = useLocalStorage<TokenGroup[]>("tokenGroups", []);
 export const useTokenStore = defineStore("tokens", () => {
   const wsConnections = ref<WebCtx>({}); // WebSocket连接状态
   const connectionLocks = ref<LockCtx>({}); // 连接操作锁，防止竞态条件
+  // 连接引用计数：记录每个账号被哪些功能使用（推关/定时任务等），
+  // 最后一个使用者释放时才真正关闭连接，避免一方停止掐断另一方。
+  const connectionRefs = ref<Record<string, string[]>>({});
 
   // 游戏数据存储
   const gameData = ref({
@@ -1017,6 +1020,41 @@ export const useTokenStore = defineStore("tokens", () => {
     });
   };
 
+  /**
+   * 声明使用某账号的连接（引用 +1）。
+   * @param {string} tokenId 账号 id
+   * @param {string} owner 使用者标识，如 'pushing' / 'scheduled'
+   * @returns {boolean} 是否已有连接可复用（false 表示需要新建）
+   */
+  const acquireConnection = (tokenId: string, owner: string): boolean => {
+    const refs = connectionRefs.value[tokenId] || [];
+    if (!refs.includes(owner)) refs.push(owner);
+    connectionRefs.value[tokenId] = refs;
+    return getWebSocketStatus(tokenId) === "connected";
+  };
+
+  /**
+   * 释放某账号的连接（引用 -1）。最后一个使用者释放时才真正关闭连接。
+   * @returns {boolean} 是否已关闭连接
+   */
+  const releaseConnection = (tokenId: string, owner: string): boolean => {
+    const refs = connectionRefs.value[tokenId] || [];
+    // 该 owner 从未 acquire：不要误关连接（可能是别人的连接）
+    if (!refs.includes(owner)) return false;
+    const next = refs.filter((item) => item !== owner);
+    if (next.length > 0) {
+      connectionRefs.value[tokenId] = next;
+      return false; // 还有其他使用者，保持连接
+    }
+    delete connectionRefs.value[tokenId];
+    closeWebSocketConnection(tokenId); // 最后一个使用者，关闭
+    return true;
+  };
+
+  /** 查询某账号当前的连接使用者 */
+  const getConnectionOwners = (tokenId: string): string[] =>
+    connectionRefs.value[tokenId] ? [...connectionRefs.value[tokenId]] : [];
+
   const getWebSocketStatus = (tokenId: string) => {
     return wsConnections.value[tokenId]?.status || "disconnected";
   };
@@ -1738,6 +1776,9 @@ export const useTokenStore = defineStore("tokens", () => {
     // WebSocket方法
     createWebSocketConnection,
     closeWebSocketConnection,
+    acquireConnection,
+    releaseConnection,
+    getConnectionOwners,
     getWebSocketStatus,
     getWebSocketClient,
     sendMessage,

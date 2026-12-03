@@ -1,6 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { ScheduledTaskQueue } from "../src/utils/scheduledTaskQueue.js";
+import {
+  DEFAULT_TASK_TIMEOUT_MS,
+  ScheduledTaskQueue,
+} from "../src/utils/scheduledTaskQueue.js";
+
+test("default task timeout is 60 minutes", () => {
+  assert.equal(DEFAULT_TASK_TIMEOUT_MS, 60 * 60 * 1000);
+});
 
 const tick = () => new Promise((r) => setTimeout(r, 0));
 
@@ -11,9 +18,9 @@ test("queued tasks run one at a time in FIFO order", async () => {
   const queue = new ScheduledTaskQueue(async (task) => {
     active++;
     maxActive = Math.max(maxActive, active);
-    order.push("start:" + task.id);
+    order.push(`start:${task.id}`);
     await tick();
-    order.push("end:" + task.id);
+    order.push(`end:${task.id}`);
     active--;
   });
 
@@ -26,9 +33,12 @@ test("queued tasks run one at a time in FIFO order", async () => {
 
   assert.equal(maxActive, 1, "never run two tasks concurrently");
   assert.deepEqual(order, [
-    "start:a", "end:a",
-    "start:b", "end:b",
-    "start:c", "end:c",
+    "start:a",
+    "end:a",
+    "start:b",
+    "end:b",
+    "start:c",
+    "end:c",
   ]);
 });
 
@@ -73,9 +83,9 @@ test("clear removes pending tasks but keeps the running one", async () => {
   let release;
   const gate = new Promise((r) => (release = r));
   const queue = new ScheduledTaskQueue(async (task) => {
-    order.push("start:" + task.id);
+    order.push(`start:${task.id}`);
     if (task.id === "run") await gate;
-    order.push("end:" + task.id);
+    order.push(`end:${task.id}`);
   });
 
   queue.enqueue({ id: "run", name: "Run" });
@@ -101,7 +111,7 @@ test("a failing task does not block the queue", async () => {
     order.push(task.id);
     if (task.id === "bad") throw new Error("boom");
   });
-  queue.onChange((event, detail) => events.push(event));
+  queue.onChange((event) => events.push(event));
 
   queue.enqueue({ id: "bad" });
   queue.enqueue({ id: "good" });
@@ -110,4 +120,34 @@ test("a failing task does not block the queue", async () => {
   assert.deepEqual(order, ["bad", "good"]);
   assert.ok(events.includes("failed"), "failure event emitted");
   assert.ok(events.includes("completed"), "later task still completes");
+});
+
+test("timed-out task does not block the queue", async () => {
+  const events = [];
+  let resolveStuck;
+  const queue = new ScheduledTaskQueue(
+    (task) => {
+      if (task.id === "stuck") {
+        return new Promise((resolve) => {
+          resolveStuck = resolve;
+        });
+      }
+      return Promise.resolve();
+    },
+    { taskTimeoutMs: 30 },
+  );
+  queue.onChange((event, detail) =>
+    events.push(`${event}:${detail.task?.id || ""}`),
+  );
+
+  queue.enqueue({ id: "stuck", name: "卡住的任务" });
+  queue.enqueue({ id: "next", name: "后续任务" });
+
+  await new Promise((r) => setTimeout(r, 120));
+  assert.ok(events.includes("start:stuck"), "stuck task started");
+  assert.ok(events.includes("timeout:stuck"), "stuck task timed out");
+  assert.ok(events.includes("completed:next"), "next task still ran");
+  assert.equal(queue.busy, false, "queue is idle, not blocked");
+
+  resolveStuck?.(); // 清理后台残留的 promise
 });

@@ -7,18 +7,18 @@
 //       普通请求规范下 Host 是受限请求头, Makers 函数能否显式指定上游 Host 尚无明确资料,
 //       这条请在 Functions 文档 / 工单确认后再启用, 不要和其它三条一起排查。
 
-const TARGET = 'https://comb-platform.hortorgames.com/';
-const PREFIX = '/api/hortor-ucenter/';
-const UPSTREAM_HOST = 'ucenter-app-server.hortorgames.com';
+const TARGET = "https://comb-platform.hortorgames.com/";
+const PREFIX = "/api/hortor-ucenter/";
 
-const UA = 'Mozilla/5.0 (Linux; Android 12; ALN-AL80 Build/HUAWEIALN-AL80; wv) AppleWebKit/537.36 '
-  + '(KHTML, like Gecko) Version/4.0 Chrome/114.0.5735.196 Mobile Safari/537.36';
+const UA =
+  "Mozilla/5.0 (Linux; Android 12; ALN-AL80 Build/HUAWEIALN-AL80; wv) AppleWebKit/537.36 " +
+  "(KHTML, like Gecko) Version/4.0 Chrome/114.0.5735.196 Mobile Safari/537.36";
 
 const EXTRA_HEADERS = {
-  'User-Agent': UA,
-  'Accept': 'application/json',
-  'Content-Type': 'application/json; charset=utf-8',
-  // 'Host': UPSTREAM_HOST, // ← 确认函数支持改写上游 Host 后再打开这一行
+  "User-Agent": UA,
+  Accept: "application/json",
+  "Content-Type": "application/json; charset=utf-8",
+  // 'Host': 'ucenter-app-server.hortorgames.com', // ← 确认函数支持改写上游 Host 后再打开这一行
 };
 
 async function proxy(request) {
@@ -26,11 +26,13 @@ async function proxy(request) {
   const target = TARGET + url.pathname.slice(PREFIX.length) + url.search;
 
   const headers = new Headers(request.headers);
-  for (const [key, value] of Object.entries(EXTRA_HEADERS)) headers.set(key, value);
-  if (!('Host' in EXTRA_HEADERS)) headers.delete('Host');
+  for (const [key, value] of Object.entries(EXTRA_HEADERS))
+    headers.set(key, value);
+  if (!("Host" in EXTRA_HEADERS)) headers.delete("Host");
 
-  const init = { method: request.method, headers, redirect: 'follow' };
-  if (request.method !== 'GET' && request.method !== 'HEAD') init.body = request.body;
+  const init = { method: request.method, headers, redirect: "follow" };
+  if (request.method !== "GET" && request.method !== "HEAD")
+    init.body = request.body;
 
   return fetch(target, init);
 }

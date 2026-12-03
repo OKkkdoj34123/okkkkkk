@@ -325,8 +325,8 @@ export function createTasksApex(deps) {
         });
       } finally {
         if (ownsSlot) {
-        tokenStore.closeWebSocketConnection(tokenId);
-        releaseConnectionSlot();
+          tokenStore.closeWebSocketConnection(tokenId);
+          releaseConnectionSlot();
         }
         addLog({
           time: new Date().toLocaleTimeString(),

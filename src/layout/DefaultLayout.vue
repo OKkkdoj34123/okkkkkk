@@ -226,7 +226,12 @@
       </div>
     </n-drawer>
     <div class="main">
-      <router-view />
+      <!-- 缓存批量日常与推关页：切页后台继续运行，配置与运行状态不丢失 -->
+      <router-view v-slot="{ Component }">
+        <keep-alive :include="cachedViews">
+          <component :is="Component" />
+        </keep-alive>
+      </router-view>
     </div>
   </div>
 </template>
@@ -258,6 +263,9 @@ const router = useRouter();
 const message = useMessage();
 
 const isMobileMenuOpen = ref(false);
+
+// 仅缓存这两个页面：批量日常与推关切页后台继续，其余页面保持默认销毁行为
+const cachedViews = ["BatchDailyTasks", "PushingLevels"];
 
 const userMenuOptions = [
   {

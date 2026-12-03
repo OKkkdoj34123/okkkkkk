@@ -52,7 +52,7 @@ const dealWithString = (src, key, shift) => {
   if (!src || !key) return null;
   const v = src.split("");
   const w = key.split("");
-  const out = Array.from({length: v.length});
+  const out = Array.from({ length: v.length });
   let idx = w.length >> shift;
   for (let i = 0; i < v.length; i++) {
     if (idx >= w.length) idx = 0;
@@ -77,27 +77,23 @@ export const encodePayload = (text) => {
 
 export const buildQrPageUrl = (workerUrl) => {
   const base = String(workerUrl || "").replace(/\/+$/, "");
-  return (
-    `${base 
-    }/api/weixin/connect/app/qrconnect?appid=${ 
-    QR_CONFIG.appid 
-    }&bundleid=${ 
-    QR_CONFIG.bundleid 
-    }&scope=${ 
-    QR_CONFIG.scope 
-    }&state=${ 
-    QR_CONFIG.state}`
-  );
+  return `${base}/api/weixin/connect/app/qrconnect?appid=${
+    QR_CONFIG.appid
+  }&bundleid=${QR_CONFIG.bundleid}&scope=${QR_CONFIG.scope}&state=${
+    QR_CONFIG.state
+  }`;
 };
 
 /**
  * 从微信登录页 HTML 里解析二维码图片地址与 uuid。
- * @returns {{qrUrl:string, uuid:string}|null}
+ * @returns {{qrUrl:string, uuid:string}|null} 二维码地址与 uuid，解析失败返回 null
  */
 export const parseQrPage = (html) => {
   if (!html) return null;
   let qrUrl = null;
-  const imgMatch = html.match(/<img[^>]*class=["'][^"']*auth_qrcode[^"']*["'][^>]*src=["']([^"']+)["']/i);
+  const imgMatch = html.match(
+    /<img[^>]*class=["'][^"']*auth_qrcode[^"']*["'][^>]*src=["']([^"']+)["']/i,
+  );
   if (imgMatch) qrUrl = imgMatch[1];
   if (!qrUrl) {
     const m = html.match(/https:\/\/[^"']*qrcode[^"']*/i);
@@ -113,13 +109,9 @@ export const parseQrPage = (html) => {
 
 export const buildScanStatusUrl = (workerUrl, uuid) => {
   const base = String(workerUrl || "").replace(/\/+$/, "");
-  return (
-    `${base 
-    }/api/weixin-long/connect/l/qrconnect?uuid=${ 
-    encodeURIComponent(uuid) 
-    }&f=url&_=${ 
-    Date.now()}`
-  );
+  return `${base}/api/weixin-long/connect/l/qrconnect?uuid=${encodeURIComponent(
+    uuid,
+  )}&f=url&_=${Date.now()}`;
 };
 
 export const SCAN_STATE = {
@@ -130,13 +122,15 @@ export const SCAN_STATE = {
 
 /**
  * 解析扫码状态长轮询响应。
- * @returns {{state:string, code?:string, nickname?:string}}
+ * @returns {{state:string, code?:string, nickname?:string}} 扫码状态与可选的用户信息
  */
 export const parseScanStatus = (text) => {
   if (!text) return { state: SCAN_STATE.WAITING };
   if (text.includes("window.wx_errcode=405")) {
     const codeMatch = text.match(/wx_redirecturl='[^']*code=([a-zA-Z0-9]+)/);
-    const nicknameMatch = text.match(/window\.wx_nickname\s*=\s*['"]([^'"]+)['"]/);
+    const nicknameMatch = text.match(
+      /window\.wx_nickname\s*=\s*['"]([^'"]+)['"]/,
+    );
     if (codeMatch) {
       return {
         state: SCAN_STATE.SUCCESS,
@@ -172,12 +166,9 @@ export const buildLoginPayload = (code) => ({
 export const buildCombLoginUrl = (workerUrl) => {
   const base = String(workerUrl || "").replace(/\/+$/, "");
   return (
-    `${base 
-    }/api/hortor/comb-login-server/api/v1/login` +
+    `${base}/api/hortor/comb-login-server/api/v1/login` +
     `?gameId=xyzwapp` +
-    `&timestamp=${ 
-    Date.now() 
-    }&version=android-4.2.1-cn-release` +
+    `&timestamp=${Date.now()}&version=android-4.2.1-cn-release` +
     `&cryptVersion=1.1.0` +
     `&gameTp=app&system=android` +
     `&deviceUniqueId=DID-0e782e88-2f3b-4f5b-9020-47f5e5a5a026` +
@@ -210,7 +201,7 @@ export const buildServerListBin = (combUser, serverId = null) => {
 };
 
 export const buildServerListUrl = () =>
-  `${QR_CONFIG.gameApi  }/login/serverlist?_seq=3`;
+  `${QR_CONFIG.gameApi}/login/serverlist?_seq=3`;
 
 /** 解析 serverlist 响应（x 解密 + BON 解码）→ 角色数组 */
 export const parseServerRoles = (arrayBuffer) => {
