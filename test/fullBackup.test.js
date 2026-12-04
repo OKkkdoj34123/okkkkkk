@@ -107,13 +107,17 @@ test("failed replace frees incoming values before restoring original storage", a
   globalThis.localStorage = createStorage(original, 30);
   await assert.rejects(
     restoreFullBackup(
-      backup({ n: "12345678901234567890", next: "1234567890" }),
+      backup({
+        batchSettings: "12345678901234567890",
+        scheduledTasks: "1234567890",
+      }),
     ),
     { name: "QuotaExceededError" },
   );
   assert.equal(localStorage.getItem("first"), original.first);
   assert.equal(localStorage.getItem("other"), original.other);
-  assert.equal(localStorage.getItem("n"), null);
+  assert.equal(localStorage.getItem("batchSettings"), null);
+  assert.equal(localStorage.getItem("scheduledTasks"), null);
 });
 
 test("credential database open errors reject without replacing local settings", async () => {
@@ -151,11 +155,11 @@ test("a failed database write rolls back already restored credential stores", as
     kv: [{ key: "userToken", value: "old-user" }],
     gameTokens: [{ roleId: "old-role", lastUsed: "2020-01-01" }],
   });
-  localStorage.setItem("config", "original");
+  localStorage.setItem("batchSettings", "original");
   await assert.rejects(
     restoreFullBackup(
       backup(
-        { config: "incoming" },
+        { batchSettings: "incoming" },
         {
           xyzw: { tokens: [{ id: "new-bin", data: "incoming" }] },
           xyzw_token_db: {
@@ -176,22 +180,22 @@ test("a failed database write rolls back already restored credential stores", as
   assert.deepEqual(await readStore("xyzw_token_db", "gameTokens"), [
     { roleId: "old-role", lastUsed: "2020-01-01" },
   ]);
-  assert.equal(localStorage.getItem("config"), "original");
+  assert.equal(localStorage.getItem("batchSettings"), "original");
 });
 
 test("a localStorage quota failure also rolls back restored BIN credentials", async () => {
   await seedDatabase("xyzw", { tokens: [{ id: "original" }] });
-  globalThis.localStorage = createStorage({ config: "old" }, 10);
+  globalThis.localStorage = createStorage({ batchSettings: "old" }, 20);
   await assert.rejects(
     restoreFullBackup(
       backup(
-        { config: "too large to fit" },
+        { batchSettings: "too large to fit" },
         { xyzw: { tokens: [{ id: "incoming" }] } },
       ),
     ),
     { name: "QuotaExceededError" },
   );
-  assert.equal(localStorage.getItem("config"), "old");
+  assert.equal(localStorage.getItem("batchSettings"), "old");
   assert.deepEqual(await readStore("xyzw", "tokens"), [{ id: "original" }]);
 });
 
@@ -280,4 +284,32 @@ test("merge keeps existing credential rows and adds only missing keys", async ()
     { id: "existing", data: "local" },
     { id: "new", data: "new" },
   ]);
+});
+
+test("backup only owns business keys and preserves transient or unrelated data", async () => {
+  localStorage.setItem("batchSettings", "old");
+  localStorage.setItem("unrelated-app", "keep");
+  localStorage.setItem("taskCoordinatorRequests", "transient");
+  localStorage.setItem("lastTaskExecution_task-1", "transient");
+  localStorage.setItem("multi-game:mg-demo:current_bin_id", "credential");
+
+  const exported = await collectFullBackup();
+  assert.equal(exported.localStorage.batchSettings, "old");
+  assert.equal(exported.localStorage["unrelated-app"], undefined);
+  assert.equal(exported.localStorage.taskCoordinatorRequests, undefined);
+  assert.equal(exported.localStorage["lastTaskExecution_task-1"], undefined);
+  assert.equal(
+    exported.localStorage["multi-game:mg-demo:current_bin_id"],
+    undefined,
+  );
+
+  await restoreFullBackup(backup({ batchSettings: "incoming" }));
+  assert.equal(localStorage.getItem("batchSettings"), "incoming");
+  assert.equal(localStorage.getItem("unrelated-app"), "keep");
+  assert.equal(localStorage.getItem("taskCoordinatorRequests"), "transient");
+  assert.equal(localStorage.getItem("lastTaskExecution_task-1"), "transient");
+  assert.equal(
+    localStorage.getItem("multi-game:mg-demo:current_bin_id"),
+    "credential",
+  );
 });

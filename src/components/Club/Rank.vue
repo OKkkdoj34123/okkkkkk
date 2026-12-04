@@ -3,7 +3,7 @@
   <div class="status-card legion-match">
     <div class="card-header">
       <img
-        src="/icons/1733492491706152.png"
+        :src="$assetUrl('/icons/1733492491706152.png')"
         alt="俱乐部图标"
         class="status-icon"
       />

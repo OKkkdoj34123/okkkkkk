@@ -122,16 +122,27 @@ test("a failing task does not block the queue", async () => {
   assert.ok(events.includes("completed"), "later task still completes");
 });
 
-test("timed-out task does not block the queue", async () => {
+test("timed-out task is asked to stop and never overlaps the next task", async () => {
   const events = [];
   let resolveStuck;
+  let active = 0;
+  let maxActive = 0;
   const queue = new ScheduledTaskQueue(
-    (task) => {
+    (task, context) => {
+      active++;
+      maxActive = Math.max(maxActive, active);
+      context.signal.addEventListener("abort", () => {
+        events.push(`abort:${task.id}`);
+      });
       if (task.id === "stuck") {
         return new Promise((resolve) => {
-          resolveStuck = resolve;
+          resolveStuck = () => {
+            active--;
+            resolve();
+          };
         });
       }
+      active--;
       return Promise.resolve();
     },
     { taskTimeoutMs: 30 },
@@ -143,11 +154,17 @@ test("timed-out task does not block the queue", async () => {
   queue.enqueue({ id: "stuck", name: "卡住的任务" });
   queue.enqueue({ id: "next", name: "后续任务" });
 
-  await new Promise((r) => setTimeout(r, 120));
+  await new Promise((r) => setTimeout(r, 80));
   assert.ok(events.includes("start:stuck"), "stuck task started");
   assert.ok(events.includes("timeout:stuck"), "stuck task timed out");
-  assert.ok(events.includes("completed:next"), "next task still ran");
-  assert.equal(queue.busy, false, "queue is idle, not blocked");
+  assert.ok(events.includes("abort:stuck"), "executor received cancellation");
+  assert.ok(!events.includes("start:next"), "next task waits for cleanup");
+  assert.equal(queue.busy, true, "queue stays busy until the old task settles");
 
-  resolveStuck?.(); // 清理后台残留的 promise
+  resolveStuck?.();
+  while (queue.busy || queue.size > 0) await tick();
+
+  assert.ok(events.includes("completed:next"), "next task runs after cleanup");
+  assert.equal(maxActive, 1, "timed-out work never overlaps the next task");
+  assert.equal(queue.busy, false, "queue is idle after real completion");
 });

@@ -91,7 +91,7 @@
     >
       <div class="card-header">
         <img
-          src="/icons/1733492491706152.png"
+          :src="$assetUrl('/icons/1733492491706152.png')"
           alt="俱乐部图标"
           class="status-icon"
         />
@@ -126,7 +126,7 @@
     >
       <div class="card-header">
         <img
-          src="/icons/1733492491706148.png"
+          :src="$assetUrl('/icons/1733492491706148.png')"
           alt="签到图标"
           class="status-icon"
         />

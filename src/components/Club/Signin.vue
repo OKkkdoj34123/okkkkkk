@@ -2,7 +2,7 @@
   <!-- 俱乐部签到 -->
   <MyCard class="legion-match" :status-class="{ active: isSignedIn }">
     <template #icon>
-      <img src="/icons/1733492491706148.png" alt="签到图标" />
+      <img :src="$assetUrl('/icons/1733492491706148.png')" alt="签到图标" />
     </template>
     <template #title>
       <h3>俱乐部签到</h3>

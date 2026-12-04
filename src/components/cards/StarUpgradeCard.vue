@@ -1,7 +1,7 @@
 <template>
   <MyCard class="star-upgrade" :status-class="{ active: state.isRunning }">
     <template #icon>
-      <img src="/icons/ta.png" alt="升星图标" />
+      <img :src="$assetUrl('/icons/ta.png')" alt="升星图标" />
     </template>
     <template #title>
       <h3>升星助手</h3>

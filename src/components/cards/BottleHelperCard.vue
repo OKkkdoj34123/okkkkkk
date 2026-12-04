@@ -1,7 +1,7 @@
 <template>
   <MyCard class="bottle-helper" :status-class="{ active: state.isRunning }">
     <template #icon>
-      <img src="/icons/173746572831736.png" alt="盐罐图标" />
+      <img :src="$assetUrl('/icons/173746572831736.png')" alt="盐罐图标" />
     </template>
     <template #title>
       <h3>盐罐机器人</h3>

@@ -1,10 +1,8 @@
 FROM nginx:xyzw
 
-VOLUME /app/web
+# Build from the repository root: docker build -f docker/dockerfile .
 COPY ./dist /app/web
-
-VOLUME /etc/nginx/conf.d
-COPY ./nginx.conf /etc/nginx/conf.d/default.conf
+COPY ./docker/nginx.conf /etc/nginx/conf.d/default.conf
 
 WORKDIR /app
 

@@ -3,26 +3,42 @@ import type { App } from "vue";
 
 const _timeout = 5 * 1000;
 
-const [key, val, timeout, ok, reject, reslove, config] = [
-  Symbol("key"),
-  Symbol("val"),
-  Symbol("timeout"),
-  Symbol("ok"),
-  Symbol("reject"),
-  Symbol("reslove"),
-  Symbol("config"),
-];
+const key = Symbol("key");
+const val = Symbol("val");
+const timeout = Symbol("timeout");
+const ok = Symbol("ok");
+const reject = Symbol("reject");
+const reslove = Symbol("reslove");
+const config = Symbol("config");
+
+type Resolve = (value: unknown) => void;
+type Reject = (reason?: unknown) => void;
+type Loader =
+  ((key: string, config: CacheConfig) => Promise<unknown>) | unknown;
+
+interface CacheConfig {
+  content: Content;
+  timeout: number;
+}
 
 class Content {
-  constructor() {}
+  [name: string]: unknown;
+  [name: symbol]: unknown;
 }
 
 class CacheItem {
-  constructor(_key, _val, _t = _timeout) {
+  [key]: string;
+  [val]: unknown;
+  [timeout]: number;
+  [ok]: boolean;
+  [reject]: Reject[];
+  [reslove]: Resolve[];
+
+  constructor(_key: string, _val: unknown, _t: number = _timeout) {
     this[key] = _key;
     this[val] = _val;
-    this[timeout] = +new Date() + _t;
-
+    this[timeout] = Date.now() + _t;
+    this[ok] = false;
     this[reject] = [];
     this[reslove] = [];
   }
@@ -43,7 +59,7 @@ class CacheItem {
     return this[key];
   }
 
-  set val(data) {
+  set val(data: unknown) {
     this[ok] = true;
     this[val] = data;
   }
@@ -61,7 +77,7 @@ class CacheItem {
   }
 
   isTimeout() {
-    return this[timeout] < +new Date();
+    return this[timeout] < Date.now();
   }
 
   isOk() {
@@ -70,28 +86,29 @@ class CacheItem {
 }
 
 class Cache {
-  constructor(name, { content = new Content(), timeout = _timeout }) {
+  name: string;
+  content: Content;
+  [config]: CacheConfig;
+
+  constructor(
+    name: string,
+    { content = new Content(), timeout = _timeout }: Partial<CacheConfig> = {},
+  ) {
     this.name = name;
     this.content = content;
-    this[config] = {
-      content,
-      timeout,
-    };
+    this[config] = { content, timeout };
   }
 
-  async get(key, callback, conf) {
-    const item = this.content[key];
-    // 没有 初始化
+  async get(key: string, callback: Loader, conf?: Partial<CacheConfig>) {
+    const item = this.content[key] as CacheItem | undefined;
     if (item != null) {
       if (!item.isOk()) {
-        return new Promise((reslove, reject) => {
+        return new Promise<unknown>((reslove, reject) => {
           item.reslove.push(reslove);
           item.reject.push(reject);
         });
       }
-      if (!item.isTimeout()) {
-        return item.val;
-      }
+      if (!item.isTimeout()) return item.val;
     }
     return this.feach(key, callback, {
       ...this[config],
@@ -106,11 +123,13 @@ class Cache {
    * @param {object} conf Entry timeout configuration.
    * @returns {Promise<unknown>} Loaded value; loader failures reject and evict the entry.
    */
-  async feach(key, callback, conf = this[config]) {
-    const oldItem = this.content[key];
+  async feach(key: string, callback: Loader, conf: CacheConfig = this[config]) {
+    const oldItem = this.content[key] as CacheItem | undefined;
     const newItem = new CacheItem(key, null, conf.timeout);
     this.content[key] = newItem;
-    const waitingItems = [oldItem, newItem].filter(Boolean);
+    const waitingItems = [oldItem, newItem].filter((item): item is CacheItem =>
+      Boolean(item),
+    );
     try {
       const data =
         typeof callback === "function"
@@ -137,29 +156,34 @@ class Cache {
 
   clean(content = new Content()) {
     this.content = content;
+    this[config].content = content;
   }
 }
 
 class CacheManager {
+  content: Content;
+  timeout: number;
+
   constructor(content = new Content(), timeout = _timeout) {
     this.content = content;
     this.timeout = timeout;
   }
 
-  getCache(name, config) {
-    let cache = this.content[name];
+  getCache(name: string, options?: Partial<CacheConfig>) {
+    let cache = this.content[name] as Cache | undefined;
     if (cache == null) {
       this.content[name] = cache = new Cache(name, {
         timeout: this.timeout,
-        ...config,
+        ...options,
       });
-    } else {
-      config && (cache.timeout = config.timeout);
+    } else if (typeof options?.timeout === "number") {
+      // Update the config actually consumed by Cache#get/feach.
+      cache[config].timeout = options.timeout;
     }
     return cache;
   }
 
-  delCache(name) {
+  delCache(name: string) {
     delete this.content[name];
   }
 
@@ -171,13 +195,15 @@ class CacheManager {
 const $CacheManager = new CacheManager();
 
 const install = (vm: App) => {
-  if (vm.version.startsWith("3.")) {
-    vm.config.globalProperties.$CacheManager = $CacheManager;
-  } else {
-    vm.prototype.$CacheManager = $CacheManager;
+  if (!vm.version.startsWith("3.")) {
+    throw new Error("CacheManager 仅支持 Vue 3");
   }
+  vm.config.globalProperties.$CacheManager = $CacheManager;
 };
 
-if (typeof window !== "undefined") window.$CacheManager = $CacheManager;
+if (typeof window !== "undefined") {
+  (window as Window & { $CacheManager?: CacheManager }).$CacheManager =
+    $CacheManager;
+}
 
 export { $CacheManager, Cache, CacheManager, Content, install };

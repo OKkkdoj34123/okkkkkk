@@ -47,3 +47,19 @@ test("cache retains falsy values and installs on Vue 3", async () => {
   install(app);
   assert.ok(app.config.globalProperties.$CacheManager);
 });
+
+test("cache timeout updates apply to later loads", async () => {
+  const manager = new CacheManager();
+  let calls = 0;
+  const cache = manager.getCache("commands", { timeout: 20 });
+  const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+  assert.equal(await cache.get("role", async () => ++calls), 1);
+  await wait(25);
+  manager.getCache("commands", { timeout: 1 });
+
+  assert.equal(await cache.get("role", async () => ++calls), 2);
+  await wait(5);
+  assert.equal(await cache.get("role", async () => ++calls), 3);
+  assert.equal(calls, 3);
+});

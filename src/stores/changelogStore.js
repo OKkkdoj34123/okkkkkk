@@ -14,6 +14,25 @@ export const useChangelogStore = defineStore("changelog", () => {
    */
   const changelogs = ref([
     {
+      version: "v2.0.0",
+      date: "2026-12-04",
+      type: "major",
+      title: "稳定性与安全修复",
+      features: ["新增严格类型检查并纳入部署门禁"],
+      improvements: [
+        "定时任务超时后等待旧任务释放资源，避免并发串台",
+        "统一跨标签页连接状态与静态资源基路径处理",
+        "备份仅迁移本项目业务配置，不再清理其他同源数据",
+      ],
+      fixes: [
+        "修复 Token 刷新后使用旧凭据重连",
+        "修复 Cron 星期 7 不触发及非法步长阻塞",
+        "修复自动路由绕过 Token 守卫",
+        "修复备份混入瞬态协调状态",
+      ],
+      breaking: ["旧账户登录与注册入口已停用，统一使用 Token 管理"],
+    },
+    {
       version: "v1.3.0",
       date: "2025-01-15",
       type: "minor",

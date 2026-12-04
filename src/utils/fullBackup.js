@@ -2,9 +2,9 @@
  * XYZW Web Helper — full backup / restore.
  *
  * Coverage:
- *  - localStorage: all business config (token list, batch settings, scheduled
- *    tasks, task templates, per-account daily-settings, groups, sort/display
- *    preferences, theme, etc.)
+ *  - localStorage: project-owned business config (token list, batch settings,
+ *    scheduled tasks, task templates, per-account daily-settings, groups,
+ *    sort/display preferences, theme, etc.)
  *  - IndexedDB `xyzw_token_db`: userToken + gameTokens (legacy token storage)
  *  - IndexedDB `xyzw`: tokens (BIN login credentials as ArrayBuffer)
  *
@@ -16,16 +16,44 @@ const BACKUP_APP = "xyzw-web-helper";
 const BACKUP_KIND = "xyzw-full-backup";
 const BACKUP_VERSION = 1;
 
-/** localStorage keys excluded from backup (by prefix or exact name) */
-const SKIP_PREFIXES = ["ws_connection_", "bin_data_"];
-const SKIP_KEYS = new Set([
-  "activeConnections",
-  "multi-game_active_launch_v1",
-  "FORCE_LOGIN",
-  "test",
-  "changelogs",
-  "xyzw_chat_msg_list",
+/** Project-owned localStorage keys that are safe and useful to migrate. */
+const BUSINESS_KEYS = new Set([
+  "gameTokens",
+  "selectedTokenId",
+  "selectedRoleInfo",
+  "tokenGroups",
+  "batchSettings",
+  "scheduledTasks",
+  "task-templates",
+  "tokenSortConfig",
+  "tokenViewMode",
+  "theme",
+  "userPreferences",
+  "taskCoordinationEnabled",
+  "apex:estCooldown:v2",
+  "wxqr_worker_url",
+  "xyzw.mobile-login-device.v1",
+  "ws_debug_level",
+  "ws_debug_verbose",
+  "club_warrank_style",
+  "peach_info_style",
+  "club_battle_records_style",
+  "club_month_battle_records_style",
+  "peach_battle_records_style",
 ]);
+const BUSINESS_PREFIXES = ["daily-settings:", "saved_lineups_"];
+
+/**
+ * Only project-owned business settings are exported or replaced. This keeps a
+ * restore from deleting unrelated same-origin applications and excludes
+ * credentials, legacy auth data and transient cross-tab coordination state.
+ */
+function isBusinessKey(key) {
+  return (
+    BUSINESS_KEYS.has(key) ||
+    BUSINESS_PREFIXES.some((prefix) => key.startsWith(prefix))
+  );
+}
 
 /** localStorage JSON arrays merged by primary key on import */
 const MERGE_ARRAY_KEYS = {
@@ -52,11 +80,6 @@ const IDB_SCHEMA = {
     },
   },
 };
-
-function shouldSkipKey(key) {
-  if (SKIP_KEYS.has(key)) return true;
-  return SKIP_PREFIXES.some((prefix) => key.startsWith(prefix));
-}
 
 // ==================== Value serialization (ArrayBuffer / Date) ====================
 
@@ -123,7 +146,20 @@ function decodeValue(value) {
   if (value.__xyzwType === "ArrayBuffer") return base64ToAb(value.b64);
   if (value.__xyzwType === "TypedArray") {
     const buffer = base64ToAb(value.b64);
-    const Ctor = globalThis[value.ctor];
+    const allowed = new Set([
+      "Uint8Array",
+      "Uint8ClampedArray",
+      "Int8Array",
+      "Uint16Array",
+      "Int16Array",
+      "Uint32Array",
+      "Int32Array",
+      "Float32Array",
+      "Float64Array",
+      "BigInt64Array",
+      "BigUint64Array",
+    ]);
+    const Ctor = allowed.has(value.ctor) ? globalThis[value.ctor] : null;
     return Ctor ? new Ctor(buffer) : buffer;
   }
 
@@ -245,7 +281,7 @@ function collectLocalStorage() {
   const data = {};
   for (let i = 0; i < localStorage.length; i++) {
     const key = localStorage.key(i);
-    if (!key || shouldSkipKey(key)) continue;
+    if (!key || !isBusinessKey(key)) continue;
     data[key] = localStorage.getItem(key);
   }
   return data;
@@ -397,7 +433,7 @@ function applyLocalStorageWrites(entries, keysToClear) {
 function restoreLocalStorage(backupData, mode) {
   const now = new Date().toISOString();
   const incoming = Object.entries(backupData || {})
-    .filter(([key]) => !shouldSkipKey(key))
+    .filter(([key]) => isBusinessKey(key))
     .map(([key, raw]) => [
       key,
       TOUCH_LAST_USED_KEYS.has(key) ? touchLastUsedItems(raw, now) : raw,
@@ -408,7 +444,7 @@ function restoreLocalStorage(backupData, mode) {
     const keysToClear = [];
     for (let i = 0; i < localStorage.length; i++) {
       const key = localStorage.key(i);
-      if (key && !shouldSkipKey(key)) keysToClear.push(key);
+      if (key && isBusinessKey(key)) keysToClear.push(key);
     }
     return applyLocalStorageWrites(incoming, keysToClear);
   }
@@ -574,6 +610,8 @@ export function validateBackup(data) {
   if (!data || typeof data !== "object") return "备份文件内容无效";
   if (data.app !== BACKUP_APP || data.kind !== BACKUP_KIND)
     return "这不是本项目的全量备份文件";
+  if (data.version !== BACKUP_VERSION)
+    return `不支持的备份版本：${data.version ?? "未知"}`;
   if (!data.localStorage && !data.indexedDB) return "备份文件不包含任何数据";
   return null;
 }

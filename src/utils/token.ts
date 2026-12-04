@@ -4,10 +4,10 @@ import { g_utils } from "@/utils/bonProtocol";
 
 /**
  * Derive the existing storage identity from the exact credential bytes.
- * @param {string|ArrayBuffer|Uint8Array} token Credential data used by the token store.
+ * @param {ArrayBuffer|Uint8Array} token Credential data used by the token store.
  * @returns {string} Hexadecimal digest used as the stable local token key.
  */
-export const getTokenId = (token: string | ArrayBuffer | Uint8Array) => {
+export const getTokenId = (token: ArrayBuffer | Uint8Array) => {
   const binHash = MD5(lib.WordArray.create(token)).toString(enc.Hex);
   return binHash;
 };
@@ -44,7 +44,7 @@ class RateLimiter {
       return;
     }
 
-    const oldestRequest = this.requests[0];
+    const oldestRequest = this.requests[0] ?? Date.now();
     const waitTime = oldestRequest + this.windowMs - Date.now();
 
     if (waitTime > 0) {
@@ -130,7 +130,7 @@ export const transformToken = async (arrayBuffer: ArrayBuffer) => {
       },
     );
     const msg = g_utils.parse(res.data);
-    const data = msg.getData();
+    const data = msg.getData() as Record<string, unknown>;
     const currentTime = Date.now();
     const sessId = currentTime * 100 + Math.floor(Math.random() * 100);
     const connId = currentTime + Math.floor(Math.random() * 10);
@@ -165,9 +165,9 @@ export const getServerList = async (arrayBuffer: ArrayBuffer) => {
   const msg = g_utils.parse(res.data);
   // console.log("解析结果:", msg);
 
-  const data = msg.getData();
+  const data = msg.getData() as { roles?: Record<string, unknown> };
   console.log("数据内容:", data);
   return JSON.stringify({
-    ...data.roles,
+    ...(data.roles ?? {}),
   });
 };

@@ -1,13 +1,7 @@
-// 把 /api/hortor-ucenter/* 转发到 https://comb-platform.hortorgames.com/*
-// 对应原 nginx: location /api/hortor-ucenter/ { proxy_pass https://comb-platform.hortorgames.com/;
-//                proxy_set_header Host ucenter-app-server.hortorgames.com; }
-//
-// 注意: nginx 里 TLS 握手目标是 comb-platform.hortorgames.com, 但 Host 头写的是
-//       ucenter-app-server.hortorgames.com, 属于 HOST 头与目标域名不一致的用法。
-//       普通请求规范下 Host 是受限请求头, Makers 函数能否显式指定上游 Host 尚无明确资料,
-//       这条请在 Functions 文档 / 工单确认后再启用, 不要和其它三条一起排查。
+// 把 /api/hortor-ucenter/* 转发到 ucenter-app-server。
+// 直接使用真实上游域名，避免不同运行时对 Host 头改写能力不一致。
 
-const TARGET = "https://comb-platform.hortorgames.com/";
+const TARGET = "https://ucenter-app-server.hortorgames.com/";
 const PREFIX = "/api/hortor-ucenter/";
 
 const UA =
@@ -18,7 +12,6 @@ const EXTRA_HEADERS = {
   "User-Agent": UA,
   Accept: "application/json",
   "Content-Type": "application/json; charset=utf-8",
-  // 'Host': 'ucenter-app-server.hortorgames.com', // ← 确认函数支持改写上游 Host 后再打开这一行
 };
 
 async function proxy(request) {

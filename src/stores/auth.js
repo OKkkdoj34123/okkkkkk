@@ -5,7 +5,7 @@ import { useLocalTokenStore } from "./localTokenManager";
 export const useAuthStore = defineStore("auth", () => {
   // 状态
   const user = ref(null);
-  const token = ref(localStorage.getItem("token") || null);
+  const token = ref(null);
   const isLoading = ref(false);
 
   const localTokenStore = useLocalTokenStore();
@@ -14,78 +14,17 @@ export const useAuthStore = defineStore("auth", () => {
   const isAuthenticated = computed(() => !!token.value && !!user.value);
   const userInfo = computed(() => user.value);
 
-  // 登录 - 移除API调用，使用本地认证
-  const login = async (credentials) => {
-    try {
-      isLoading.value = true;
+  // 旧账户体系已停用：不再接受任意凭据并伪造登录成功。
+  const login = async () => ({
+    success: false,
+    message: "账户登录已停用，请使用 Token 管理",
+  });
 
-      // 模拟本地认证逻辑
-      const mockUser = {
-        id: `local_user_${Date.now()}`,
-        username: credentials.username,
-        email: credentials.email || `${credentials.username}@local.game`,
-        avatar: "/icons/xiaoyugan.png",
-        createdAt: new Date().toISOString(),
-      };
-
-      const mockToken = `local_token_${Date.now()}_${Math.random()
-        .toString(36)
-        .substr(2, 9)}`;
-
-      token.value = mockToken;
-      user.value = mockUser;
-
-      // 保存到本地存储
-      localStorage.setItem("token", token.value);
-      localStorage.setItem("user", JSON.stringify(user.value));
-
-      // 同时保存到token管理器
-      localTokenStore.setUserToken(mockToken);
-
-      return { success: true };
-    } catch (error) {
-      console.error("登录错误:", error);
-      return { success: false, message: "本地认证失败" };
-    } finally {
-      isLoading.value = false;
-    }
-  };
-
-  // 注册 - 移除API调用，使用本地注册
-  const register = async (userInfo) => {
-    try {
-      isLoading.value = true;
-
-      // 检查用户名是否已存在（简单的本地检查）
-      const existingUsers = JSON.parse(
-        localStorage.getItem("registeredUsers") || "[]",
-      );
-      const userExists = existingUsers.some(
-        (u) => u.username === userInfo.username,
-      );
-
-      if (userExists) {
-        return { success: false, message: "用户名已存在" };
-      }
-
-      // 保存新用户信息到本地
-      const newUser = {
-        ...userInfo,
-        id: `user_${Date.now()}`,
-        createdAt: new Date().toISOString(),
-      };
-
-      existingUsers.push(newUser);
-      localStorage.setItem("registeredUsers", JSON.stringify(existingUsers));
-
-      return { success: true, message: "注册成功，请登录" };
-    } catch (error) {
-      console.error("注册错误:", error);
-      return { success: false, message: "本地注册失败" };
-    } finally {
-      isLoading.value = false;
-    }
-  };
+  // 旧账户体系已停用：不得继续把密码明文写入 localStorage。
+  const register = async () => ({
+    success: false,
+    message: "账户注册已停用，请使用 Token 管理",
+  });
 
   // 登出
   const logout = () => {
@@ -102,44 +41,18 @@ export const useAuthStore = defineStore("auth", () => {
     localTokenStore.clearAllGameTokens();
   };
 
-  // 获取用户信息 - 移除API调用，使用本地数据
-  const fetchUserInfo = async () => {
-    try {
-      if (!token.value) return false;
+  // 获取用户信息：旧认证已停用，不再恢复本地伪造身份。
+  const fetchUserInfo = async () => false;
 
-      // 从本地存储获取用户信息
-      const savedUser = localStorage.getItem("user");
-      if (savedUser) {
-        try {
-          user.value = JSON.parse(savedUser);
-          return true;
-        } catch (error) {
-          console.error("解析用户信息失败:", error);
-          logout();
-          return false;
-        }
-      } else {
-        logout();
-        return false;
-      }
-    } catch (error) {
-      console.error("获取用户信息失败:", error);
-      logout();
-      return false;
-    }
-  };
-
-  // 初始化认证状态 - 移除API验证，使用本地验证
+  // 初始化时清理旧认证遗留，尤其是可能含明文密码的 registeredUsers。
   const initAuth = async () => {
-    const savedUser = localStorage.getItem("user");
-    if (token.value && savedUser) {
+    user.value = null;
+    token.value = null;
+    for (const key of ["token", "user", "registeredUsers"]) {
       try {
-        user.value = JSON.parse(savedUser);
-        // 初始化token管理器
-        localTokenStore.initTokenManager();
+        localStorage.removeItem(key);
       } catch (error) {
-        console.error("初始化认证失败:", error);
-        logout();
+        console.warn(`清理旧认证数据失败: ${key}`, error);
       }
     }
   };

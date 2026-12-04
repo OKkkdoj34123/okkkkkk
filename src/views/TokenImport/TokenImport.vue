@@ -5,7 +5,11 @@
       <div class="page-header">
         <div class="header-content">
           <div class="header-top">
-            <img src="/icons/xiaoyugan.png" alt="XYZW" class="brand-logo" />
+            <img
+              :src="$assetUrl('/icons/xiaoyugan.png')"
+              alt="XYZW"
+              class="brand-logo"
+            />
             <!-- 主题切换按钮 -->
             <ThemeToggle />
           </div>
@@ -277,7 +281,7 @@
                   :src="gameToken.avatar"
                   round
                   size="small"
-                  fallback-src="/icons/xiaoyugan.png"
+                  :fallback-src="$assetUrl('/icons/xiaoyugan.png')"
                 />
                 {{ gameToken.name }}
                 <a-tag
@@ -505,7 +509,7 @@
                   :src="gameToken.avatar"
                   round
                   size="small"
-                  fallback-src="/icons/xiaoyugan.png"
+                  :fallback-src="$assetUrl('/icons/xiaoyugan.png')"
                 />
 
                 <!-- Token基本信息 -->
@@ -761,7 +765,6 @@ import {
   SyncCircle,
   TrashBin,
 } from "@vicons/ionicons5";
-import lz4 from "lz4js";
 import { NAlert, NIcon, useDialog, useMessage } from "naive-ui";
 import { computed, h, onMounted, onUnmounted, reactive, ref, watch } from "vue";
 import { useRouter } from "vue-router";
@@ -776,7 +779,7 @@ import {
   getRoleBinFileName,
 } from "@/utils/binFile";
 import { restoreFullBackup, validateBackup } from "@/utils/fullBackup";
-import { prepareMultiGameLaunch } from "@/utils/gameLauncher";
+import { convertBinToLx, prepareMultiGameLaunch } from "@/utils/gameLauncher";
 import {
   pruneTokenSelection,
   selectAllTokenIds,
@@ -1122,6 +1125,8 @@ const refreshToken = async (token) => {
           console.log("已迁移IndexedDB数据:", token.name, "->", token.id);
         }
         message.success("Token刷新成功");
+      } else {
+        throw new Error("未找到BIN数据，无法刷新Token");
       }
     } else {
       dialog.info({
@@ -1157,8 +1162,15 @@ const refreshToken = async (token) => {
           }, 500);
         },
       });
-      return;
+      return false;
     }
+
+    // updateToken 会替换数组中的账号对象；重连必须重新读取最新凭据，
+    // 不能继续使用闭包里已经过期的 token。
+    const currentToken = tokenStore.gameTokens.find(
+      (item) => item.id === token.id,
+    );
+    if (!currentToken) throw new Error("刷新后的账号不存在");
 
     // 如果当前token有连接，需要重新连接
     if (tokenStore.getWebSocketStatus(token.id) === "connected") {
@@ -1166,14 +1178,16 @@ const refreshToken = async (token) => {
       setTimeout(() => {
         tokenStore.createWebSocketConnection(
           token.id,
-          token.token,
-          token.wsUrl,
+          currentToken.token,
+          currentToken.wsUrl,
         );
       }, 500);
     }
+    return true;
   } catch (error) {
     console.error("刷新Token失败:", error);
     message.error(error.message || "Token刷新失败");
+    return false;
   } finally {
     refreshingTokens.value.delete(token.id);
     // 关闭限流等待提示
@@ -1520,12 +1534,13 @@ const refreshAllTokens = async () => {
     positiveText: "开始刷新",
     negativeText: "取消",
     onPositiveClick: async () => {
+      let loadingMessage = null;
       try {
         let successCount = 0;
         let failCount = 0;
 
         // 显示进度提示
-        const loadingMessage = message.loading(
+        loadingMessage = message.loading(
           `正在批量刷新Token (0/${tokensToRefresh.length})`,
           {
             duration: 0,
@@ -1535,24 +1550,14 @@ const refreshAllTokens = async () => {
         for (let i = 0; i < tokensToRefresh.length; i++) {
           const token = tokensToRefresh[i];
 
-          try {
-            // 更新进度显示
-            loadingMessage.content = `正在刷新Token (${i + 1}/${tokensToRefresh.length}): ${token.name}`;
+          // 更新进度显示
+          loadingMessage.content = `正在刷新Token (${i + 1}/${tokensToRefresh.length}): ${token.name}`;
 
-            // 调用单个刷新函数（限流器会自动处理等待）
-            await refreshToken(token);
-            successCount++;
-          } catch (error) {
-            console.error(`刷新Token "${token.name}" 失败:`, error);
-            failCount++;
-          }
+          // 调用单个刷新函数（限流器会自动处理等待）
+          const refreshed = await refreshToken(token);
+          if (refreshed) successCount++;
+          else failCount++;
         }
-
-        // 关闭进度提示
-        loadingMessage.destroy();
-
-        // 关闭限流等待提示
-        rateLimitWaiting.value = false;
 
         // 显示结果
         if (failCount === 0) {
@@ -1569,6 +1574,10 @@ const refreshAllTokens = async () => {
         }
       } catch (error) {
         message.error(`批量刷新过程中发生错误: ${error.message}`);
+      } finally {
+        // 关闭进度提示
+        loadingMessage?.destroy();
+        rateLimitWaiting.value = false;
       }
     },
   });
@@ -1664,7 +1673,7 @@ const handleImportConfigFile = ({ file }) => {
       dialog.warning({
         title: "恢复配置",
         content:
-          "检测到全量备份文件。覆盖模式会先清空当前浏览器的数据再写入备份；合并模式只补充本地不存在的条目。",
+          "检测到全量备份文件。覆盖模式会先清空本项目管理的账号与业务配置再写入备份；不会清理其他同源应用的数据。合并模式只补充本地不存在的条目。",
         positiveText: "覆盖",
         negativeText: "合并",
         onPositiveClick: () => runFullBackupRestore(data, "replace"),
@@ -1818,6 +1827,15 @@ const clearAllTokens = () => {
   });
 };
 
+const waitForTokenConnection = async (tokenId, timeout = 10000) => {
+  const startedAt = Date.now();
+  while (Date.now() - startedAt < timeout) {
+    if (tokenStore.getWebSocketStatus(tokenId) === "connected") return true;
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  }
+  return false;
+};
+
 // 一键连接更新所有token信息
 const updateAllTokenInfo = async () => {
   if (tokenStore.gameTokens.length === 0) {
@@ -1828,17 +1846,18 @@ const updateAllTokenInfo = async () => {
   dialog.warning({
     title: "更新所有Token信息",
     content:
-      "此操作将逐个连接所有Token，获取最新的角色名称和服务器信息，完成后自动断开连接。\n\n预计耗时：约3-5秒/个Token",
+      "此操作将逐个连接所有Token，获取最新的角色名称和服务器信息；仅在没有其他功能使用连接时自动断开。\n\n预计耗时：约3-5秒/个Token",
     positiveText: "开始更新",
     negativeText: "取消",
     onPositiveClick: async () => {
+      let loadingMessage = null;
       try {
         let successCount = 0;
         let failCount = 0;
         const totalTokens = tokenStore.gameTokens.length;
 
         // 显示进度提示
-        const loadingMessage = message.loading(
+        loadingMessage = message.loading(
           `正在更新Token信息 (0/${totalTokens})`,
           {
             duration: 0,
@@ -1852,15 +1871,14 @@ const updateAllTokenInfo = async () => {
           // 更新进度显示
           loadingMessage.content = `正在更新Token信息 (${i + 1}/${totalTokens}): ${token.name}`;
 
+          tokenStore.acquireConnection(token.id, "token-info");
           try {
-            // 连接token获取角色信息
-            await tokenStore.selectToken(token.id);
-
-            // 等待1秒确保角色信息已获取（可根据实际情况调整）
+            // 连接token获取角色信息；引用计数保证不会掐断推关/定时任务连接。
+            tokenStore.selectToken(token.id);
+            if (!(await waitForTokenConnection(token.id))) {
+              throw new Error("WebSocket 连接超时");
+            }
             await new Promise((resolve) => setTimeout(resolve, 1000));
-
-            // 断开连接
-            tokenStore.closeWebSocketConnection(token.id);
 
             successCount++;
             message.success(`Token "${token.name}" 信息更新成功`);
@@ -1868,6 +1886,8 @@ const updateAllTokenInfo = async () => {
             console.error(`更新Token "${token.name}" 失败:`, error);
             failCount++;
             message.error(`Token "${token.name}" 信息更新失败`);
+          } finally {
+            tokenStore.releaseConnection(token.id, "token-info");
           }
 
           // 添加短暂延迟，避免服务器压力过大
@@ -1876,10 +1896,6 @@ const updateAllTokenInfo = async () => {
           }
         }
 
-        // 关闭进度提示
-        loadingMessage.destroy();
-
-        // 显示结果
         if (failCount === 0) {
           message.success(
             `所有Token信息更新完成！成功更新 ${successCount} 个Token`,
@@ -1891,6 +1907,8 @@ const updateAllTokenInfo = async () => {
         }
       } catch (error) {
         message.error(`更新过程中发生错误: ${error.message}`);
+      } finally {
+        loadingMessage?.destroy();
       }
     },
   });
@@ -1914,69 +1932,6 @@ const goToDashboard = () => {
 const goToPushingLevels = () => {
   router.push("/admin/PushingLevels");
 };
-
-// ============ BIN 格式转换（来自 convertBin.mjs） ============
-
-function extractKey(bytes) {
-  return (
-    (((bytes[2] >> 6) & 1) << 7) |
-    (((bytes[2] >> 4) & 1) << 6) |
-    (((bytes[2] >> 2) & 1) << 5) |
-    ((bytes[2] & 1) << 4) |
-    (((bytes[3] >> 6) & 1) << 3) |
-    (((bytes[3] >> 4) & 1) << 2) |
-    (((bytes[3] >> 2) & 1) << 1) |
-    (bytes[3] & 1)
-  );
-}
-
-function encodeKey(bytes, r) {
-  bytes[2] =
-    (bytes[2] & 0b10101010) |
-    (((r >> 7) & 1) << 6) |
-    (((r >> 6) & 1) << 4) |
-    (((r >> 5) & 1) << 2) |
-    ((r >> 4) & 1);
-  bytes[3] =
-    (bytes[3] & 0b10101010) |
-    (((r >> 3) & 1) << 6) |
-    (((r >> 2) & 1) << 4) |
-    (((r >> 1) & 1) << 2) |
-    (r & 1);
-}
-
-function xDecrypt(buf) {
-  const e = new Uint8Array(buf);
-  const t = extractKey(e);
-  const out = new Uint8Array(e);
-  for (let n = out.length; --n >= 4;) out[n] ^= t;
-  return out.subarray(4);
-}
-
-function lxEncrypt(plain) {
-  const compressed = lz4.compress(plain);
-  const out = new Uint8Array(compressed.length);
-  out.set(compressed);
-  const r = 2 + ~~(Math.random() * 248);
-  for (let n = Math.min(out.length, 100); --n >= 0;) out[n] ^= r;
-  out[0] = 112; // 'p'
-  out[1] = 108; // 'l'
-  encodeKey(out, r);
-  return out;
-}
-
-function convertBinToLx(buf) {
-  const e = new Uint8Array(buf);
-  // 已经是 lx 格式
-  if (e.length > 4 && e[0] === 112 && e[1] === 108) return e;
-  // x 格式，转换为 lx
-  if (e.length > 4 && e[0] === 112 && e[1] === 120) {
-    const plain = xDecrypt(e);
-    return lxEncrypt(plain);
-  }
-  // 其他格式原样返回
-  return e;
-}
 
 async function openSelectedGames() {
   if (selectedMultiGameTokens.value.length === 0 || isOpeningMultiGame.value)

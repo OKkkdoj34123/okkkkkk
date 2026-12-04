@@ -5,7 +5,7 @@
       <div class="header-section">
         <div class="header-left">
           <img
-            src="/icons/legionCup.png"
+            :src="$assetUrl('/icons/legionCup.png')"
             alt="俱乐部图标"
             class="header-icon"
           />

@@ -1,7 +1,7 @@
 <template>
   <MyCard class="skin-challenge" :status-class="statusClass">
     <template #icon>
-      <img src="/icons/1733492491706152.png" alt="换皮闯关" />
+      <img :src="$assetUrl('/icons/1733492491706152.png')" alt="换皮闯关" />
     </template>
     <template #title>
       <h3>换皮闯关</h3>

@@ -1,7 +1,7 @@
 <template>
   <MyCard class="monthly-tasks" :status-class="monthActivity ? 'active' : ''">
     <template #icon>
-      <img src="/icons/1736425783912140.png" alt="月度任务" />
+      <img :src="$assetUrl('/icons/1736425783912140.png')" alt="月度任务" />
     </template>
     <template #title>
       <h3>月度任务</h3>
@@ -86,6 +86,7 @@
 import { useMessage } from "naive-ui";
 import { computed, onMounted, ref, watch } from "vue";
 import { useTokenStore } from "@/stores/tokenStore";
+import { pickArenaTargetId } from "@/utils/arenaTarget";
 import MyCard from "../Common/MyCard.vue";
 
 const tokenStore = useTokenStore();
@@ -272,19 +273,6 @@ const autoTopUpFish = async (need, shouldBe, target) => {
   } finally {
     fishToppingUp.value = false;
   }
-};
-
-const pickArenaTargetId = (targets) => {
-  const candidate =
-    targets?.rankList?.[0] ||
-    targets?.roleList?.[0] ||
-    targets?.targets?.[0] ||
-    targets?.targetList?.[0] ||
-    targets?.list?.[0];
-
-  if (candidate?.roleId) return candidate.roleId;
-  if (candidate?.id) return candidate.id;
-  return targets?.roleId || targets?.id;
 };
 
 const autoTopUpArena = async (need, shouldBe, target) => {

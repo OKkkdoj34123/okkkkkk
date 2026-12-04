@@ -2,7 +2,9 @@
   <MyCard class="hang-up" :status-class="{ active: state.isRunning }">
     <template #icon>
       <img
-        src="/icons/Ob7pyorzmHiJcbab2c25af264d0758b527bc1b61cc3b.png"
+        :src="
+          $assetUrl('/icons/Ob7pyorzmHiJcbab2c25af264d0758b527bc1b61cc3b.png')
+        "
         alt="宝库图标"
       />
     </template>

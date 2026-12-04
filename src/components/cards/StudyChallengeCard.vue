@@ -4,7 +4,7 @@
     :status-class="{ weekly: true, completed: study.isCompleted }"
   >
     <template #icon>
-      <img src="/icons/1736425783912140.png" alt="学习图标" />
+      <img :src="$assetUrl('/icons/1736425783912140.png')" alt="学习图标" />
     </template>
     <template #title>
       <h3>咸鱼大冲关</h3>

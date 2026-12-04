@@ -22,7 +22,7 @@
         <div class="header-section">
           <div class="header-left">
             <img
-              src="/icons/moonPalace.png"
+              :src="$assetUrl('/icons/moonPalace.png')"
               alt="盐场图标"
               class="header-icon"
             />

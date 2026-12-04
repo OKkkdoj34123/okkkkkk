@@ -2,7 +2,7 @@
   <div class="status-card tower-status">
     <div class="card-header">
       <img
-        src="/icons/1733492491706148.png"
+        :src="$assetUrl('/icons/1733492491706148.png')"
         alt="爬塔图标"
         class="status-icon"
       />
@@ -11,7 +11,11 @@
         <p>一个不小心就过了</p>
       </div>
       <div class="energy-display">
-        <img src="/icons/xiaoyugan.png" alt="小鱼干" class="energy-icon" />
+        <img
+          :src="$assetUrl('/icons/xiaoyugan.png')"
+          alt="小鱼干"
+          class="energy-icon"
+        />
         <span class="energy-count">{{ towerEnergy }}</span>
         <button
           class="buy-energy-button"

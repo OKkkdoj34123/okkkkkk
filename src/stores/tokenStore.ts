@@ -25,6 +25,9 @@ import { $emit, emitPlus } from "./events/index.js";
 const { getArrayBuffer, storeArrayBuffer, deleteArrayBuffer, clearAll } =
   useIndexedDB();
 
+const getErrorMessage = (error: unknown) =>
+  error instanceof Error ? error.message : String(error);
+
 declare interface TokenData {
   id: string;
   name: string;
@@ -33,35 +36,52 @@ declare interface TokenData {
   server: string;
   remark?: string; // 备注信息
   importMethod?:
-    "manual" | "bin" | "url" | "wxQrcode" | "mobile" | "wxForceLogout";
-  sourceUrl?: string; // 当importMethod为url时，存储url链接
+    | "manual"
+    | "bin"
+    | "url"
+    | "wxQrcode"
+    | "mobile"
+    | "wxForceLogout"
+    | "import";
+  sourceUrl?: string | null; // 当importMethod为url时，存储url链接
   avatar?: string; // 用户头像URL
   upgradedToPermanent?: boolean; // 是否升级为长期有效
-  upgradedAt?: string; // 升级时间
+  upgradedAt?: string | null; // 升级时间
   updatedAt?: string; // 更新时间
-  combUser?: Record<string, unknown>;
-  serverId?: string | number;
-  roleId?: string | number;
-  roleIndex?: number;
+  createdAt?: string;
+  lastUsed?: string;
+  lastRefreshed?: number;
+  level?: number;
+  profession?: string;
+  isActive?: boolean;
+  combUser?: Record<string, unknown> | null;
+  serverId?: string | number | null;
+  roleId?: string | number | null;
+  roleIndex?: number | null;
   /** Stable role identity (server:roleId) used to replace BIN data without changing id. */
   accountKey?: string | null;
 }
+
+type TokenInput = Pick<TokenData, "name" | "token"> & Partial<TokenData>;
 
 declare interface WebSocketConnection {
   status:
     "connecting" | "connected" | "disconnecting" | "disconnected" | "error";
   client: XyzwWebSocketClient | null;
-  lastError: { timestamp: string; error: string } | null;
+  lastError: { timestamp: string; error: string; url?: string } | null;
   tokenId: string;
   sessionId: string;
-  createdAt: string;
-  lastMessageAt: string | null;
+  wsUrl: string;
+  actualToken: string;
+  connectedAt: string | null;
+  lastMessage: { timestamp: string; data: ProtoMsg; cmd?: string } | null;
+  reconnectAttempts: number;
   randomSeedSynced?: boolean;
   lastRandomSeedSource?: number | null;
   lastRandomSeed?: number | null;
 }
 
-declare type WebCtx = Record<string, Partial<WebSocketConnection>>;
+declare type WebCtx = Record<string, WebSocketConnection>;
 
 declare interface ConnectLock {
   tokenId: string;
@@ -69,7 +89,14 @@ declare interface ConnectLock {
   timestamp: number;
   sessionId: string;
 }
-declare type LockCtx = Record<string, Partial<ConnectLock>>;
+declare type LockCtx = Record<string, ConnectLock>;
+
+declare interface CrossTabConnectionState {
+  action: string;
+  sessionId: string;
+  timestamp: number;
+  url: string;
+}
 
 // 分组接口定义
 declare interface TokenGroup {
@@ -83,14 +110,19 @@ declare interface TokenGroup {
 
 export const gameTokens = useLocalStorage<TokenData[]>("gameTokens", []);
 export const hasTokens = computed(() => gameTokens.value.length > 0);
-export const selectedTokenId = useLocalStorage("selectedTokenId", "");
+export const selectedTokenId = useLocalStorage<string | null>(
+  "selectedTokenId",
+  "",
+);
 export const selectedToken = computed(() => {
   return gameTokens.value?.find((token) => token.id === selectedTokenId.value);
 });
 export const selectedRoleInfo = useLocalStorage<any>("selectedRoleInfo", null);
 
 // 跨标签页连接协调
-const activeConnections = useLocalStorage("activeConnections", {});
+const activeConnections = useLocalStorage<
+  Record<string, CrossTabConnectionState>
+>("activeConnections", {});
 
 // Token分组管理
 export const tokenGroups = useLocalStorage<TokenGroup[]>("tokenGroups", []);
@@ -108,7 +140,7 @@ export const useTokenStore = defineStore("tokens", () => {
 
   // 游戏数据存储
   const gameData = ref({
-    roleInfo: null,
+    roleInfo: null as any,
     legionInfo: null,
     commonActivityInfo: null, // 消耗活动进度
     bossTowerInfo: null, //宝库
@@ -224,7 +256,7 @@ export const useTokenStore = defineStore("tokens", () => {
    * @param {TokenData} tokenData Imported credential and role metadata.
    * @returns {TokenData} Stored token record.
    */
-  const addToken = (tokenData: TokenData) => {
+  const addToken = (tokenData: TokenInput) => {
     const id =
       tokenData.id ||
       `token_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
@@ -264,11 +296,17 @@ export const useTokenStore = defineStore("tokens", () => {
   const updateToken = (tokenId: string, updates: Partial<TokenData>) => {
     const index = gameTokens.value.findIndex((token) => token.id === tokenId);
     if (index !== -1) {
+      const current = gameTokens.value[index];
+      if (!current) return false;
+      const definedUpdates = Object.fromEntries(
+        Object.entries(updates).filter(([, value]) => value !== undefined),
+      ) as Partial<TokenData>;
       gameTokens.value[index] = {
-        ...gameTokens.value[index],
-        ...updates,
+        ...current,
+        ...definedUpdates,
+        id: current.id,
         updatedAt: new Date().toISOString(),
-      };
+      } as TokenData;
       return true;
     }
     return false;
@@ -437,9 +475,9 @@ export const useTokenStore = defineStore("tokens", () => {
         const refreshed = await refreshTokenFromCombUser(
           gameToken.combUser as any,
           {
-            serverId: gameToken.serverId,
-            roleIndex: gameToken.roleIndex,
-            roleId: gameToken.roleId,
+            serverId: gameToken.serverId ?? undefined,
+            roleIndex: gameToken.roleIndex ?? undefined,
+            roleId: gameToken.roleId ?? undefined,
           },
         );
         // 把新 bin 覆盖写回 IndexedDB，保持磁盘与内存 token 一致，
@@ -558,7 +596,7 @@ export const useTokenStore = defineStore("tokens", () => {
       }
 
       const cmd = message.cmd?.toLowerCase();
-      const body = message.getData();
+      const body: any = message.getData();
 
       if (cmd === "role_getroleinforesp") {
         syncRandomSeedFromStatistics(tokenId, body, client);
@@ -648,7 +686,7 @@ export const useTokenStore = defineStore("tokens", () => {
     } catch (error) {
       return {
         success: false,
-        error: `解析失败：${error.message}`,
+        error: `解析失败：${getErrorMessage(error)}`,
       };
     }
   };
@@ -695,8 +733,8 @@ export const useTokenStore = defineStore("tokens", () => {
     } catch (error) {
       return {
         success: false,
-        error: error.message,
-        message: `Token "${name}" 添加失败: ${error.message}`,
+        error: getErrorMessage(error),
+        message: `Token "${name}" 添加失败: ${getErrorMessage(error)}`,
       };
     }
   };
@@ -709,7 +747,7 @@ export const useTokenStore = defineStore("tokens", () => {
   // 获取连接锁
   const acquireConnectionLock = async (
     tokenId: string,
-    operation = "connect",
+    operation: ConnectLock["operation"] = "connect",
   ) => {
     const lockKey = `${tokenId}_${operation}`;
     const connect = connectionLocks.value;
@@ -737,7 +775,10 @@ export const useTokenStore = defineStore("tokens", () => {
   };
 
   // 释放连接锁
-  const releaseConnectionLock = (tokenId: string, operation = "connect") => {
+  const releaseConnectionLock = (
+    tokenId: string,
+    operation: ConnectLock["operation"] = "connect",
+  ) => {
     const lockKey = `${tokenId}_${operation}`;
     if (connectionLocks.value[lockKey]) {
       delete connectionLocks.value[lockKey];
@@ -751,15 +792,23 @@ export const useTokenStore = defineStore("tokens", () => {
     action: string,
     sessionId: string = currentSessionId,
   ) => {
-    const state = useLocalStorage(`ws_connection_${tokenId}`, {
+    const state = {
       action, // 'connecting', 'connected', 'disconnecting', 'disconnected'
       sessionId,
       timestamp: Date.now(),
       url: window.location.href,
-    });
+    };
+
+    // Do not create a new useLocalStorage ref for every transition: an existing
+    // key keeps its stored value unless the ref itself is assigned explicitly.
+    try {
+      localStorage.setItem(`ws_connection_${tokenId}`, JSON.stringify(state));
+    } catch (error) {
+      wsLogger.warn("更新跨标签页连接状态失败:", error);
+    }
 
     if (activeConnections.value) {
-      activeConnections.value[tokenId] = state.value;
+      activeConnections.value[tokenId] = state;
     }
   };
 
@@ -792,7 +841,7 @@ export const useTokenStore = defineStore("tokens", () => {
   const createWebSocketConnection = async (
     tokenId: string,
     base64Token: string,
-    customWsUrl = null,
+    customWsUrl: string | null = null,
   ) => {
     wsLogger.info(`开始创建连接: ${tokenId}`);
 
@@ -922,7 +971,7 @@ export const useTokenStore = defineStore("tokens", () => {
         }
       };
 
-      wsClient.onDisconnect = async (event) => {
+      wsClient.onDisconnect = async (event: CloseEvent) => {
         if (!isCurrentConnection()) return;
         const reason = event.code === 1006 ? "异常断开" : event.reason || "";
         wsLogger.wsDisconnect(tokenId, reason);
@@ -943,7 +992,7 @@ export const useTokenStore = defineStore("tokens", () => {
         }
       };
 
-      wsClient.onError = (error) => {
+      wsClient.onError = (error: Event) => {
         if (!isCurrentConnection()) return;
         wsLogger.wsError(tokenId, error);
         if (wsConnections.value[tokenId]) {
@@ -1138,7 +1187,7 @@ export const useTokenStore = defineStore("tokens", () => {
 
       return true;
     } catch (error) {
-      wsLogger.error(`发送失败 [${tokenId}] ${cmd}:`, error.message);
+      wsLogger.error(`发送失败 [${tokenId}] ${cmd}:`, getErrorMessage(error));
       return false;
     }
   };
@@ -1198,7 +1247,9 @@ export const useTokenStore = defineStore("tokens", () => {
     } catch (error) {
       // 特殊日志：fight_starttower 错误
       if (cmd === "fight_starttower") {
-        wsLogger.error(`🗼 [咸将塔] 爬塔请求失败 [${tokenId}]:`, error.message);
+        wsLogger.error(
+          `🗼 [咸将塔] 爬塔请求失败 [${tokenId}]: ${getErrorMessage(error)}`,
+        );
       }
       return Promise.reject(error);
     }
@@ -1234,7 +1285,9 @@ export const useTokenStore = defineStore("tokens", () => {
 
       return roleInfo;
     } catch (error) {
-      gameLogger.error(`获取角色信息失败 [${tokenId}]:`, error.message);
+      gameLogger.error(
+        `获取角色信息失败 [${tokenId}]: ${getErrorMessage(error)}`,
+      );
 
       // 重试机制：最多重试2次，每次间隔1秒
       if (retryCount < 2) {
@@ -1297,7 +1350,10 @@ export const useTokenStore = defineStore("tokens", () => {
     tokenId: string,
     cmd: string,
     params = {},
-    options = {},
+    options: { usePromise?: boolean; timeout?: number } & Record<
+      string,
+      unknown
+    > = {},
   ) => {
     if (options.usePromise) {
       return sendMessageWithPromise(tokenId, cmd, params, options.timeout);
@@ -1370,11 +1426,13 @@ export const useTokenStore = defineStore("tokens", () => {
         return { success: false, message: "导入数据格式错误" };
       }
     } catch (error) {
-      return { success: false, message: `导入失败：${error.message}` };
+      return { success: false, message: `导入失败：${getErrorMessage(error)}` };
     }
   };
 
   const clearAllTokens = async () => {
+    const tokenIds = gameTokens.value.map((token) => token.id);
+
     // 关闭所有WebSocket连接
     Object.keys(wsConnections.value).forEach((tokenId) => {
       closeWebSocketConnection(tokenId);
@@ -1382,6 +1440,31 @@ export const useTokenStore = defineStore("tokens", () => {
 
     gameTokens.value = [];
     selectedTokenId.value = null;
+    selectedRoleInfo.value = null;
+    connectionRefs.value = {};
+
+    // 与 removeToken 保持同一清理契约，避免分组和定时任务残留无效账号。
+    tokenGroups.value.forEach((group) => {
+      group.tokenIds = group.tokenIds.filter((id) => !tokenIds.includes(id));
+    });
+    try {
+      const raw = localStorage.getItem("scheduledTasks");
+      if (raw) {
+        const tasks = JSON.parse(raw);
+        if (Array.isArray(tasks)) {
+          tasks.forEach((task) => {
+            if (Array.isArray(task?.selectedTokens)) {
+              task.selectedTokens = task.selectedTokens.filter(
+                (id: string) => !tokenIds.includes(id),
+              );
+            }
+          });
+          localStorage.setItem("scheduledTasks", JSON.stringify(tasks));
+        }
+      }
+    } catch (error) {
+      tokenLogger.warn("清理定时任务的账号引用失败", error);
+    }
 
     // 清空IndexedDB
     await clearAll();
@@ -1406,8 +1489,8 @@ export const useTokenStore = defineStore("tokens", () => {
         return false;
       }
       // 手动导入的token按原逻辑处理（24小时过期）
-      const lastUsed = new Date(token.lastUsed || token.createdAt);
-      return lastUsed <= oneDayAgo;
+      const lastUsedValue = token.lastUsed || token.createdAt;
+      return lastUsedValue ? new Date(lastUsedValue) <= oneDayAgo : false;
     });
 
     const cleanedCount = tokensToRemove.length;
@@ -1455,11 +1538,14 @@ export const useTokenStore = defineStore("tokens", () => {
       );
       // 保留最新的连接，关闭旧连接
       const sortedConnections = connections.sort(
-        (a, b) => new Date(b.connectedAt || 0) - new Date(a.connectedAt || 0),
+        (a, b) =>
+          (b.connectedAt ? Date.parse(b.connectedAt) : 0) -
+          (a.connectedAt ? Date.parse(a.connectedAt) : 0),
       );
 
       for (let i = 1; i < sortedConnections.length; i++) {
         const oldConnection = sortedConnections[i];
+        if (!oldConnection) continue;
         wsLogger.debug(`关闭重复连接: ${tokenId}`);
         closeWebSocketConnectionAsync(oldConnection.tokenId);
       }
@@ -1522,6 +1608,7 @@ export const useTokenStore = defineStore("tokens", () => {
         totalConnections: Object.keys(wsConnections.value).length,
         connectedCount: 0,
         connectingCount: 0,
+        disconnectingCount: 0,
         disconnectedCount: 0,
         errorCount: 0,
         duplicateTokens,
@@ -1532,7 +1619,23 @@ export const useTokenStore = defineStore("tokens", () => {
       // 统计连接状态
       const tokenCounts = new Map();
       Object.values(wsConnections.value).forEach((connection) => {
-        stats[`${connection.status}Count`]++;
+        switch (connection.status) {
+          case "connected":
+            stats.connectedCount++;
+            break;
+          case "connecting":
+            stats.connectingCount++;
+            break;
+          case "disconnecting":
+            stats.disconnectingCount++;
+            break;
+          case "disconnected":
+            stats.disconnectedCount++;
+            break;
+          case "error":
+            stats.errorCount++;
+            break;
+        }
 
         // 检测重复token
         const count = tokenCounts.get(connection.tokenId) || 0;
@@ -1606,8 +1709,12 @@ export const useTokenStore = defineStore("tokens", () => {
     });
   };
 
-  // 初始化
+  // 初始化（页面切换可能重复调用，监听器和监控定时器只能注册一次）
+  let initialized = false;
   const initTokenStore = () => {
+    if (initialized) return;
+    initialized = true;
+
     // // 恢复数据
     // const savedTokens = localStorage.getItem('gameTokens')
     // const savedSelectedId = localStorage.getItem('selectedTokenId')

@@ -120,6 +120,12 @@ const getTypeLabel = (type) => {
 
 <style scoped>
 .changelog-card {
+  --card-bg: #ffffff;
+  --border-color: #e5e7eb;
+  --bg-color: #f9fafb;
+  --text-primary: #1f2937;
+  --text-secondary: #6b7280;
+  --primary-color: #667eea;
   background: var(--card-bg);
   border: 1px solid var(--border-color);
   border-radius: 12px;
@@ -264,25 +270,14 @@ const getTypeLabel = (type) => {
   font-weight: bold;
 }
 
-/* 深色模式适配 */
-:root {
-  --card-bg: #ffffff;
-  --border-color: #e5e7eb;
-  --bg-color: #f9fafb;
-  --text-primary: #1f2937;
-  --text-secondary: #6b7280;
-  --primary-color: #667eea;
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --card-bg: #1f2937;
-    --border-color: #374151;
-    --bg-color: #111827;
-    --text-primary: #f9fafb;
-    --text-secondary: #d1d5db;
-    --primary-color: #818cf8;
-  }
+/* 深色模式适配：跟随应用主题，而不是浏览器系统主题 */
+[data-theme="dark"] .changelog-card {
+  --card-bg: #1f2937;
+  --border-color: #374151;
+  --bg-color: #111827;
+  --text-primary: #f9fafb;
+  --text-secondary: #d1d5db;
+  --primary-color: #818cf8;
 }
 
 /* 响应式设计 */

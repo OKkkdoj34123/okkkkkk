@@ -56,6 +56,7 @@
 <script setup>
 import { computed, onMounted, ref, watch } from "vue";
 import { useTokenStore } from "@/stores/tokenStore";
+import { assetUrl } from "@/utils/assetPath";
 
 const tokenStore = useTokenStore();
 
@@ -66,7 +67,7 @@ const defaultAvatars = [
   "/icons/1736425783912140.png",
   "/icons/173746572831736.png",
   "/icons/174023274867420.png",
-];
+].map(assetUrl);
 
 const roleAvatar = ref("");
 const selectedDefaultAvatar = ref("");

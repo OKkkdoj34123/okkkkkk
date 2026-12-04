@@ -3,7 +3,11 @@
     <!-- 头部信息区 -->
     <div class="header-section">
       <div class="header-left">
-        <img src="/icons/moonPalace.png" alt="俱乐部图标" class="header-icon" />
+        <img
+          :src="$assetUrl('/icons/moonPalace.png')"
+          alt="俱乐部图标"
+          class="header-icon"
+        />
         <div class="header-title">
           <h2>俱乐部盐场战绩</h2>
           <p>查看俱乐部成员的详细战绩数据</p>

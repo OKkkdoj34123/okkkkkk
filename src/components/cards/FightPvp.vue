@@ -5,7 +5,9 @@
       <!-- 卡片头部 -->
       <div class="card-header">
         <img
-          src="/icons/Ob7pyorzmHiJcbab2c25af264d0758b527bc1b61cc3b.png"
+          :src="
+            $assetUrl('/icons/Ob7pyorzmHiJcbab2c25af264d0758b527bc1b61cc3b.png')
+          "
           alt="切磋图标"
           class="status-icon"
         />

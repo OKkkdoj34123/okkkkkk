@@ -38,7 +38,6 @@
       <a-card>
         <a-form
           :model="passwordForm"
-          ref="passwordFormRef"
           label-placement="left"
           label-width="100px"
         >
@@ -123,7 +122,7 @@
           <div class="security-item">
             <div class="security-info">
               <h3>数据导出</h3>
-              <p>导出全部账号 Token、BIN 登录凭据及所有本地配置</p>
+              <p>导出本项目管理的全部账号 Token、BIN 登录凭据及业务配置</p>
             </div>
             <n-button @click="exportData"> 导出 </n-button>
           </div>
@@ -143,8 +142,9 @@
 
 <script setup>
 import { useDialog, useMessage } from "naive-ui";
-import { onMounted, reactive, ref } from "vue";
+import { onMounted, reactive } from "vue";
 import { useRouter } from "vue-router";
+import { useTheme } from "@/composables/useTheme";
 import { useAuthStore } from "@/stores/auth";
 import { collectFullBackup, downloadBackupFile } from "@/utils/fullBackup";
 
@@ -152,7 +152,7 @@ useRouter();
 const message = useMessage();
 const dialog = useDialog();
 const authStore = useAuthStore();
-const passwordFormRef = ref(null);
+const { setDarkTheme, setLightTheme, setAutoTheme } = useTheme();
 
 // 用户信息
 const userInfo = reactive({
@@ -194,47 +194,20 @@ const languageOptions = [
 
 // 方法
 const saveProfile = async () => {
-  try {
-    // 这里应该调用API保存用户信息
-    message.success("个人信息保存成功");
-  } catch (error) {
-    message.error("保存失败，请稍后重试");
-  }
+  // 旧账户资料没有持久化后端，不能伪造“保存成功”。
+  message.info("个人资料功能尚未开放");
 };
 
 const changePassword = async () => {
-  if (!passwordFormRef.value) return;
-
-  try {
-    await passwordFormRef.value.validate();
-
-    // 这里应该调用API修改密码
-    message.success("密码修改成功");
-
-    // 清空表单
-    Object.keys(passwordForm).forEach((key) => {
-      passwordForm[key] = "";
-    });
-  } catch (error) {
-    // 验证失败
-  }
+  // 旧账户体系已停用；没有真实认证后端时不得声称密码已修改。
+  message.info("密码修改功能尚未开放");
 };
 
 const updateTheme = (theme) => {
   preferences.theme = theme;
-  localStorage.setItem("theme", theme);
-  if (theme === "dark") {
-    document.documentElement.setAttribute("data-theme", "dark");
-  } else if (theme === "light") {
-    document.documentElement.removeAttribute("data-theme");
-  } else {
-    const prefersDark =
-      window.matchMedia &&
-      window.matchMedia("(prefers-color-scheme: dark)").matches;
-    if (prefersDark)
-      document.documentElement.setAttribute("data-theme", "dark");
-    else document.documentElement.removeAttribute("data-theme");
-  }
+  if (theme === "dark") setDarkTheme();
+  else if (theme === "light") setLightTheme();
+  else setAutoTheme();
 };
 
 const setupTwoFactor = () => {

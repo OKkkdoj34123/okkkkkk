@@ -2,7 +2,9 @@
   <div class="team-status-card">
     <div class="card-header">
       <img
-        src="/icons/Ob7pyorzmHiJcbab2c25af264d0758b527bc1b61cc3b.png"
+        :src="
+          $assetUrl('/icons/Ob7pyorzmHiJcbab2c25af264d0758b527bc1b61cc3b.png')
+        "
         alt="队伍图标"
         class="team-icon"
       />
@@ -131,6 +133,7 @@
 import { useMessage } from "naive-ui";
 import { computed, onMounted, ref, watch } from "vue";
 import { useTokenStore } from "@/stores/tokenStore";
+import { assetUrl } from "@/utils/assetPath";
 import { HERO_DICT } from "@/utils/HeroList.js";
 
 const tokenStore = useTokenStore();
@@ -150,7 +153,7 @@ const defaultAvatars = [
   "/icons/1736425783912140.png",
   "/icons/173746572831736.png",
   "/icons/174023274867420.png",
-];
+].map(assetUrl);
 
 const roleAvatar = ref("");
 const selectedDefaultAvatar = ref("");

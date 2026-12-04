@@ -1537,6 +1537,7 @@ async function useTorchForSelected() {
   for (const tokenId of selectedTokenIds.value) {
     const tokenName = getTokenName(tokenId);
     addLog(tokenId, tokenName, `开始使用 ${itemName} x${quantity}`, "info");
+    tokenStore.acquireConnection(tokenId, "torch");
     try {
       if (!(await ensureConnected(tokenId))) {
         addLog(tokenId, tokenName, `连接失败，跳过使用 ${itemName}`, "error");
@@ -1587,9 +1588,8 @@ async function useTorchForSelected() {
       );
       failCount += 1;
     } finally {
-      try {
-        tokenStore.closeWebSocketConnection(tokenId);
-      } catch {}
+      // 引用计数：推关或定时任务仍在使用连接时保持连接，否则由最后一个引用关闭。
+      tokenStore.releaseConnection(tokenId, "torch");
     }
   }
 

@@ -1,7 +1,7 @@
 <template>
   <MyCard class="bottle-helper" :status-class="{ active: state.isRunning }">
     <template #icon>
-      <img src="/icons/1736425783912140.png" alt="竞技场" />
+      <img :src="$assetUrl('/icons/1736425783912140.png')" alt="竞技场" />
     </template>
     <template #title>
       <h3>竞技场助手</h3>
@@ -39,6 +39,7 @@
 import { useMessage } from "naive-ui";
 import { computed, ref } from "vue";
 import { useTokenStore } from "@/stores/tokenStore";
+import { pickArenaTargetId } from "@/utils/arenaTarget";
 import MyCard from "../Common/MyCard.vue";
 
 const tokenStore = useTokenStore();
@@ -48,19 +49,6 @@ const roleInfo = computed(() => tokenStore.gameData?.roleInfo || null);
 const itemcount = computed(
   () => roleInfo.value?.role?.items?.[1007]?.quantity || 0,
 );
-
-const pickArenaTargetId = (targets) => {
-  const candidate =
-    targets?.rankList?.[0] ||
-    targets?.roleList?.[0] ||
-    targets?.targets?.[0] ||
-    targets?.targetList?.[0] ||
-    targets?.list?.[0];
-
-  if (candidate?.roleId) return candidate.roleId;
-  if (candidate?.id) return candidate.id;
-  return targets?.roleId || targets?.id;
-};
 
 const number = ref(10);
 const numberOptions = [

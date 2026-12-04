@@ -134,6 +134,7 @@ import {
 } from "naive-ui";
 import { computed, h, nextTick, onMounted, ref } from "vue";
 import { useTokenStore } from "@/stores/tokenStore";
+import { assetUrl } from "@/utils/assetPath";
 import { gettoday } from "@/utils/clubWarrankUtils";
 import { downloadCanvasAsImage } from "@/utils/imageExport";
 const props = defineProps({
@@ -182,7 +183,7 @@ const columns = computed(() => {
             size: 32,
             src: row.headImg,
             round: true,
-            fallbackSrc: "/icons/xiaoyugan.png", // 简单的fallback
+            fallbackSrc: assetUrl("/icons/xiaoyugan.png"), // 简单的fallback
           });
         }
         return h(

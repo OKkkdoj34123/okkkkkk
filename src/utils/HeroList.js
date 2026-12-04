@@ -1,5 +1,7 @@
+import { assetUrl } from "@/utils/assetPath";
+
 //英雄字典
-export const HERO_DICT = {
+const HERO_DATA = {
   101: { name: "司马懿", type: "魏国", avatar: "/team/simayi.png" },
   102: { name: "郭嘉", type: "魏国", avatar: "/team/guojia.png" },
   103: { name: "关羽", type: "蜀国", avatar: "/team/guanyu.png" },
@@ -35,7 +37,7 @@ export const HERO_DICT = {
   212: { name: "张角", type: "群雄", avatar: "/team/xiaozhangjiao.png" },
   213: { name: "张辽", type: "魏国", avatar: "/team/zhangliao.png" },
   214: { name: "夏侯惇", type: "魏国", avatar: "/team/xiahoudun.png" },
-  215: { name: "许褚", type: "魏国", avatar: "/team/xuzhu.png" },
+  215: { name: "许褚", type: "魏国", avatar: "/team/xuchu.png" },
   216: { name: "夏侯渊", type: "魏国", avatar: "/team/xiahouyuan.png" },
   217: { name: "魏延", type: "蜀国", avatar: "/team/weiyan.png" },
   218: { name: "黄忠", type: "蜀国", avatar: "/team/huangzhong.png" },
@@ -58,12 +60,19 @@ export const HERO_DICT = {
   307: { name: "程普", type: "吴国", avatar: "/team/chengpu.png" },
   308: { name: "张昭", type: "吴国", avatar: "/team/zhangzhao.png" },
   309: { name: "陆绩", type: "吴国", avatar: "/team/luji.png" },
-  310: { name: "吕玲绮", type: "群雄", avatar: "/team/lvlingqi.png" },
+  310: { name: "吕玲绮", type: "群雄", avatar: "/team/lvqiling.png" },
   311: { name: "潘凤", type: "群雄", avatar: "/team/panfeng.png" },
   312: { name: "邢道荣", type: "群雄", avatar: "/team/xingdaorong.png" },
   313: { name: "祝融夫人", type: "蜀国", avatar: "/team/zhurongfuren.png" },
   314: { name: "孟获", type: "蜀国", avatar: "/team/menghuo.png" },
 };
+
+export const HERO_DICT = Object.fromEntries(
+  Object.entries(HERO_DATA).map(([id, hero]) => [
+    id,
+    { ...hero, avatar: assetUrl(hero.avatar) },
+  ]),
+);
 
 export const LINEUP_RULES = [
   {

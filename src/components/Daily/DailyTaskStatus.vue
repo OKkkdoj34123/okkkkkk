@@ -2,7 +2,7 @@
   <div class="status-card daily-task">
     <div class="card-header">
       <img
-        src="/icons/174023274867420.png"
+        :src="$assetUrl('/icons/174023274867420.png')"
         alt="每日任务"
         class="status-icon"
       />

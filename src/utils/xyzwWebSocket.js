@@ -203,7 +203,6 @@ export function registerDefaultCommands(reg) {
 
     // 军团
     .register("legion_getinfo")
-    .register("legion_signin")
     .register("legion_getwarrank")
     .register("legionwar_getdetails")
     .register("legion_storebuygoods")
@@ -222,8 +221,6 @@ export function registerDefaultCommands(reg) {
     .register("saltroad_getsaltroadwartotalrank")
     .register("legionwar_getgoldmonthwarrank")
     .register("legion_getopponent")
-    .register("club_getinfo")
-    .register("club_gettargetteam")
     .register("club_attack")
     .register("club_attackmonster")
     .register("club_taskclaim")
@@ -299,7 +296,6 @@ export function registerDefaultCommands(reg) {
 
     // 礼包相关
     .register("discount_claimreward", { discountId: 1 })
-    .register("collection_claimfreereward")
     .register("card_claimreward", { cardId: 1 })
 
     // 爬塔相关
@@ -307,7 +303,6 @@ export function registerDefaultCommands(reg) {
     .register("tower_claimreward")
 
     // 队伍相关
-    .register("presetteam_getinfo")
     .register("presetteam_getinfo")
     .register("presetteam_setteam")
     .register("presetteam_saveteam", { teamId: 1 })

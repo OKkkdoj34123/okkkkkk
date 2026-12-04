@@ -31,7 +31,7 @@
           <div class="card-header">
             <div class="role-avatar">
               <img
-                :src="role.avatar || '/icons/xiaoyugan.png'"
+                :src="role.avatar || $assetUrl('/icons/xiaoyugan.png')"
                 :alt="role.name"
               />
             </div>

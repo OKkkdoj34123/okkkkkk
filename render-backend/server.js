@@ -168,7 +168,25 @@ async function loadTokens() {
 }
 
 // ==================== 任务执行引擎 ====================
+const runningTaskIds = new Set();
+
+/** Prevent cron/manual triggers from overlapping the same task. */
 async function executeTask(task) {
+  if (runningTaskIds.has(task.id)) {
+    addLog("WARN", "task", `任务仍在执行，跳过重复触发: ${task.name}`, {
+      taskId: task.id,
+    });
+    return;
+  }
+  runningTaskIds.add(task.id);
+  try {
+    await executeTaskOnce(task);
+  } finally {
+    runningTaskIds.delete(task.id);
+  }
+}
+
+async function executeTaskOnce(task) {
   addLog("INFO", "task", `开始执行任务: ${task.name}`, { taskId: task.id });
 
   // 兼容旧字段 token_ids 和新字段 selected_tokens
@@ -333,10 +351,11 @@ async function registerAllCrons() {
   for (const job of cronJobs.values()) job.stop();
   cronJobs.clear();
 
-  const { data: tasks } = await supabase
+  const { data: tasks, error } = await supabase
     .from("cron_tasks")
     .select("*")
     .eq("enabled", true);
+  if (error) throw new Error(`加载定时任务失败: ${error.message}`);
   if (!tasks) return;
 
   for (const task of tasks) {
@@ -410,7 +429,13 @@ async function init() {
   setInterval(
     async () => {
       addLog("INFO", "cron", "重新加载定时任务配置...");
-      await registerAllCrons();
+      try {
+        await registerAllCrons();
+      } catch (error) {
+        addLog("ERROR", "cron", "重新加载定时任务失败", {
+          error: error.message,
+        });
+      }
     },
     5 * 60 * 1000,
   );
@@ -485,7 +510,11 @@ app.patch("/api/tasks/:id", async (req, res) => {
     .eq("id", req.params.id)
     .select();
   if (error) return res.status(400).json({ error: error.message });
-  await registerAllCrons();
+  try {
+    await registerAllCrons();
+  } catch (reloadError) {
+    return res.status(500).json({ error: reloadError.message });
+  }
   res.json(data);
 });
 
@@ -495,7 +524,11 @@ app.delete("/api/tasks/:id", async (req, res) => {
     .delete()
     .eq("id", req.params.id);
   if (error) return res.status(400).json({ error: error.message });
-  await registerAllCrons();
+  try {
+    await registerAllCrons();
+  } catch (reloadError) {
+    return res.status(500).json({ error: reloadError.message });
+  }
   res.json({ ok: true });
 });
 
@@ -506,6 +539,9 @@ app.post("/api/tasks/:id/run", async (req, res) => {
     .eq("id", req.params.id)
     .single();
   if (!task) return res.status(404).json({ error: "任务不存在" });
+  if (runningTaskIds.has(task.id)) {
+    return res.status(409).json({ error: "任务正在执行中", status: "running" });
+  }
   executeTask(task).catch((err) =>
     addLog("ERROR", "api", `手动执行失败: ${err.message}`),
   );
@@ -538,8 +574,13 @@ app.get("/api/task-definitions", (req, res) => {
 });
 
 const PORT = process.env.PORT || 3000;
-init().then(() => {
-  app.listen(PORT, () => {
-    addLog("INFO", "server", `监听端口 ${PORT}`);
+init()
+  .then(() => {
+    app.listen(PORT, () => {
+      addLog("INFO", "server", `监听端口 ${PORT}`);
+    });
+  })
+  .catch((error) => {
+    addLog("ERROR", "server", "服务器启动失败", { error: error.message });
+    process.exitCode = 1;
   });
-});

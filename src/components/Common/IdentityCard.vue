@@ -3,7 +3,9 @@
     <div class="identity-card embedded">
       <div class="card-header">
         <img
-          src="/icons/Ob7pyorzmHiJcbab2c25af264d0758b527bc1b61cc3b.png"
+          :src="
+            $assetUrl('/icons/Ob7pyorzmHiJcbab2c25af264d0758b527bc1b61cc3b.png')
+          "
           alt="身份牌"
           class="icon"
         />
@@ -75,7 +77,11 @@
         </div>
         <div class="card-header">
           <img
-            src="/icons/Ob7pyorzmHiJcbab2c25af264d0758b527bc1b61cc3b.png"
+            :src="
+              $assetUrl(
+                '/icons/Ob7pyorzmHiJcbab2c25af264d0758b527bc1b61cc3b.png',
+              )
+            "
             alt="身份牌"
             class="icon"
           />

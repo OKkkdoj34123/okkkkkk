@@ -100,7 +100,9 @@
               <NAvatar
                 round
                 :size="36"
-                :src="battleInfo.ownClub?.logo || '/icons/xiaoyugan.png'"
+                :src="
+                  battleInfo.ownClub?.logo || $assetUrl('/icons/xiaoyugan.png')
+                "
                 class="club-logo-inline"
               />
               <span class="club-name own-name">{{
@@ -136,7 +138,10 @@
               <NAvatar
                 round
                 :size="36"
-                :src="battleInfo.opponentClub?.logo || '/icons/xiaoyugan.png'"
+                :src="
+                  battleInfo.opponentClub?.logo ||
+                  $assetUrl('/icons/xiaoyugan.png')
+                "
                 class="club-logo-inline"
               />
               <span class="club-name opp-name">{{

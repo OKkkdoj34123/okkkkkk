@@ -5,7 +5,11 @@
       <div class="header-section">
         <div class="header-left">
           <img
-            src="/icons/Ob7pyorzmHiJcbab2c25af264d0758b527bc1b61cc3b.png"
+            :src="
+              $assetUrl(
+                '/icons/Ob7pyorzmHiJcbab2c25af264d0758b527bc1b61cc3b.png',
+              )
+            "
             alt="队伍图标"
             class="header-icon"
           />

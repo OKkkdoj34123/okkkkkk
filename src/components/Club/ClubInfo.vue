@@ -1,7 +1,7 @@
 <template>
   <MyCard class="club-info" :status-class="{ active: !!club }">
     <template #icon>
-      <img src="/icons/1733492491706152.png" alt="俱乐部图标" />
+      <img :src="$assetUrl('/icons/1733492491706152.png')" alt="俱乐部图标" />
     </template>
     <template #title>
       <h3>俱乐部信息</h3>
@@ -87,7 +87,7 @@
                 <div class="apply-left">
                   <NAvatar
                     :size="28"
-                    :src="apply.headImg || '/icons/xiaoyugan.png'"
+                    :src="apply.headImg || $assetUrl('/icons/xiaoyugan.png')"
                   />
                   <div class="apply-info">
                     <div class="apply-name">
@@ -150,7 +150,9 @@
                         <template #avatar>
                           <NAvatar
                             :size="64"
-                            :src="club.logo || '/icons/xiaoyugan.png'"
+                            :src="
+                              club.logo || $assetUrl('/icons/xiaoyugan.png')
+                            "
                             style="box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1)"
                           />
                         </template>
@@ -336,7 +338,9 @@
                         <NAvatar
                           round
                           :size="40"
-                          :src="leader.headImg || '/icons/xiaoyugan.png'"
+                          :src="
+                            leader.headImg || $assetUrl('/icons/xiaoyugan.png')
+                          "
                           style="
                             border: 2px solid #fff;
                             box-shadow: 0 2px 4px rgba(0, 0, 0, 0.1);

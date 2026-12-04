@@ -4,7 +4,7 @@
     <div class="header-section">
       <div class="header-left">
         <img
-          src="/icons/1733492491706152.png"
+          :src="$assetUrl('/icons/1733492491706152.png')"
           alt="蟠桃图标"
           class="header-icon"
         />

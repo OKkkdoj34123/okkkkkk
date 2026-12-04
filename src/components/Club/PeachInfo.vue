@@ -49,7 +49,7 @@
           <NAvatar
             round
             :size="80"
-            :src="battleInfo.ownClub?.logo || '/icons/xiaoyugan.png'"
+            :src="battleInfo.ownClub?.logo || $assetUrl('/icons/xiaoyugan.png')"
             class="club-logo"
           />
           <div class="club-details">
@@ -79,7 +79,9 @@
           <NAvatar
             round
             :size="80"
-            :src="battleInfo.opponentClub?.logo || '/icons/xiaoyugan.png'"
+            :src="
+              battleInfo.opponentClub?.logo || $assetUrl('/icons/xiaoyugan.png')
+            "
             class="club-logo"
           />
           <div class="club-details">

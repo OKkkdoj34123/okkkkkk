@@ -1,11 +1,15 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import * as arenaTarget from "../src/utils/arenaTarget.js";
 import * as stateHelpers from "../src/utils/dailyTaskState.js";
 import { loadModule } from "./helpers/loadModule.js";
 
 const { DailyTaskRunner } = await loadModule(
   new URL("../src/utils/dailyTaskRunner.js", import.meta.url),
-  { "@/utils/dailyTaskState": stateHelpers },
+  {
+    "@/utils/dailyTaskState": stateHelpers,
+    "@/utils/arenaTarget": arenaTarget,
+  },
 );
 const definitions = [
   [1, 1, 1],

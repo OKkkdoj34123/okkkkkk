@@ -1,5 +1,6 @@
 import { defineStore } from "pinia";
 import { ref } from "vue";
+import { assetUrl } from "@/utils/assetPath";
 import { useLocalTokenStore } from "./localTokenManager";
 
 export const useGameRolesStore = defineStore("gameRoles", () => {
@@ -56,7 +57,7 @@ export const useGameRolesStore = defineStore("gameRoles", () => {
         exp: 0,
         gold: 1000, // 默认金币
         vip: false,
-        avatar: roleData.avatar || "/icons/xiaoyugan.png",
+        avatar: roleData.avatar || assetUrl("/icons/xiaoyugan.png"),
       };
 
       // 添加到角色列表

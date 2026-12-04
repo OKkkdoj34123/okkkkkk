@@ -13,8 +13,8 @@
             <div class="backup-info">
               <h3>一键备份</h3>
               <p>
-                导出全部账号 Token、BIN
-                登录凭据、批量设置、定时任务、任务模板及所有本地配置
+                导出本项目管理的全部账号 Token、BIN
+                登录凭据、批量设置、定时任务、任务模板及业务配置
               </p>
             </div>
             <div class="backup-action">
@@ -118,7 +118,7 @@ const handleRestoreFile = ({ file }) => {
     dialog.warning({
       title: "恢复备份",
       content:
-        "覆盖模式会先清空当前浏览器里的所有账号与配置，再写入备份数据；合并模式只补充本地不存在的条目。请选择恢复方式：",
+        "覆盖模式会先清空当前浏览器里本项目管理的账号与业务配置，再写入备份数据；不会清理其他同源应用的数据。合并模式只补充本地不存在的条目。请选择恢复方式：",
       positiveText: "覆盖",
       negativeText: "合并",
       onPositiveClick: () => runRestore(data, "replace"),

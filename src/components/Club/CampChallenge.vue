@@ -66,7 +66,9 @@
               <NAvatar
                 round
                 :size="36"
-                :src="battleInfo.ownClub.logo || '/icons/xiaoyugan.png'"
+                :src="
+                  battleInfo.ownClub.logo || $assetUrl('/icons/xiaoyugan.png')
+                "
                 class="club-logo-inline"
               />
               <span class="club-name own-name">{{
@@ -113,7 +115,10 @@
               <NAvatar
                 round
                 :size="36"
-                :src="battleInfo.opponentClub.logo || '/icons/xiaoyugan.png'"
+                :src="
+                  battleInfo.opponentClub.logo ||
+                  $assetUrl('/icons/xiaoyugan.png')
+                "
                 class="club-logo-inline"
               />
               <span class="club-name opp-name">{{
@@ -449,7 +454,7 @@
                 <NAvatar
                   round
                   :size="46"
-                  :src="item.headImg || '/icons/xiaoyugan.png'"
+                  :src="item.headImg || $assetUrl('/icons/xiaoyugan.png')"
                   class="fortress-avatar"
                 />
                 <NTag
@@ -511,7 +516,9 @@
                 <NAvatar
                   round
                   :size="28"
-                  :src="battleInfo.ownClub.logo || '/icons/xiaoyugan.png'"
+                  :src="
+                    battleInfo.ownClub.logo || $assetUrl('/icons/xiaoyugan.png')
+                  "
                 />
                 <span>{{ battleInfo.ownClub.name }} (我方)</span>
               </div>
@@ -577,7 +584,10 @@
                 <NAvatar
                   round
                   :size="28"
-                  :src="battleInfo.opponentClub.logo || '/icons/xiaoyugan.png'"
+                  :src="
+                    battleInfo.opponentClub.logo ||
+                    $assetUrl('/icons/xiaoyugan.png')
+                  "
                 />
                 <span>{{ battleInfo.opponentClub.name }} (对手)</span>
               </div>
@@ -1006,7 +1016,7 @@
           <NAvatar
             round
             :size="56"
-            :src="targetPlayer.headImg || '/icons/xiaoyugan.png'"
+            :src="targetPlayer.headImg || $assetUrl('/icons/xiaoyugan.png')"
           />
           <div class="duel-player-info">
             <h3>
@@ -1106,7 +1116,8 @@
                       round
                       :size="24"
                       :src="
-                        combat.targetRoleInfo?.headImg || '/icons/xiaoyugan.png'
+                        combat.targetRoleInfo?.headImg ||
+                        $assetUrl('/icons/xiaoyugan.png')
                       "
                       class="enemy-avatar"
                     />
@@ -1212,7 +1223,8 @@
                       round
                       :size="24"
                       :src="
-                        combat.targetRoleInfo?.headImg || '/icons/xiaoyugan.png'
+                        combat.targetRoleInfo?.headImg ||
+                        $assetUrl('/icons/xiaoyugan.png')
                       "
                       class="enemy-avatar"
                     />
@@ -1278,6 +1290,7 @@ import html2canvas from "html2canvas";
 import { NAvatar, NButton, NSelect, NTag, useMessage } from "naive-ui";
 import { computed, h, onMounted, ref, watch } from "vue";
 import { useTokenStore } from "@/stores/tokenStore";
+import { assetUrl } from "@/utils/assetPath";
 import {
   formatWeapon,
   getLineupType,
@@ -1285,6 +1298,8 @@ import {
   legacycolor,
   LINEUP_RULES,
 } from "@/utils/HeroList";
+
+const FALLBACK_AVATAR = assetUrl("/icons/xiaoyugan.png");
 
 /**
  * 格式化战力数值为可读的字符串（如 1.23亿、45.6万）
@@ -2341,7 +2356,7 @@ const fetchMemberRealLineup = async (
       slot: baseInfo?.slot || 1,
       id: roleId,
       name: role?.name || baseInfo?.name || `成员${roleId}`,
-      headImg: role?.headImg || baseInfo?.headImg || "/icons/xiaoyugan.png",
+      headImg: role?.headImg || baseInfo?.headImg || FALLBACK_AVATAR,
       power: totalPower,
       legacy: baseInfo?.legacy || 0,
       redQuench: totalRedCount,
@@ -2364,7 +2379,7 @@ const fetchMemberRealLineup = async (
       slot: baseInfo?.slot || 1,
       id: roleId,
       name: baseInfo?.name || `成员${roleId}`,
-      headImg: baseInfo?.headImg || "/icons/xiaoyugan.png",
+      headImg: baseInfo?.headImg || FALLBACK_AVATAR,
       power: baseInfo?.power || 0,
       legacy: 0,
       redQuench: 0,
@@ -2460,7 +2475,7 @@ const fetchCampChallengeData = async () => {
           viewId: oppo.viewId,
           dayScore: oppo.dayScore || 0,
           defenders: oppo.defenders || {},
-          logo: oppo.logo || "/icons/xiaoyugan.png",
+          logo: oppo.logo || FALLBACK_AVATAR,
         });
       }
     }
@@ -2489,7 +2504,7 @@ const fetchCampChallengeData = async () => {
         id: clubData.legionId || ownLegionId || "0",
         name: ownClubData.name || "我方俱乐部",
         serverId: ownClubData.serverId || "",
-        logo: ownClubData.logo || "/icons/xiaoyugan.png",
+        logo: ownClubData.logo || FALLBACK_AVATAR,
         quenchNum: 0,
         power: clubData.power || ownClubData.power || 0,
         announcement:
@@ -2499,7 +2514,7 @@ const fetchCampChallengeData = async () => {
         id: currentOppo.legionId || "未知",
         name: displayOppName,
         serverId: currentOppo.viewId ? `${currentOppo.viewId}` : "跨服",
-        logo: currentOppo.logo || "/icons/xiaoyugan.png",
+        logo: currentOppo.logo || FALLBACK_AVATAR,
         quenchNum: 0,
         power: currentOppo.power || 0,
         announcement: "营地挑战匹配对战俱乐部",
@@ -2516,7 +2531,7 @@ const fetchCampChallengeData = async () => {
         slot: Number(slotKey) || idx + 1,
         id: d.roleId,
         name: d.name || `对手成员${idx + 1}`,
-        headImg: d.headImg || "/icons/xiaoyugan.png",
+        headImg: d.headImg || FALLBACK_AVATAR,
         power: 0,
         score: d.score || 0,
         defeated: d.defeated || false,
@@ -2542,7 +2557,7 @@ const fetchCampChallengeData = async () => {
         slot: Number(slotKey) || idx + 1,
         id: m.roleId,
         name: m.name || `我方成员${idx + 1}`,
-        headImg: m.headImg || "/icons/xiaoyugan.png",
+        headImg: m.headImg || FALLBACK_AVATAR,
         power: 0,
         score: m.score || 0,
         defeated: m.defeated || false,
@@ -2793,7 +2808,7 @@ const aggregateAllMemberAttacks = async (tokenId: string, day: number) => {
                 roleId: d.roleId,
                 name: d.name,
                 legionName: oppo.name || "敌方俱乐部",
-                headImg: d.headImg || "/icons/xiaoyugan.png",
+                headImg: d.headImg || FALLBACK_AVATAR,
                 power: d.power,
               },
             });
@@ -2859,7 +2874,7 @@ const aggregateAllMemberAttacks = async (tokenId: string, day: number) => {
                 roleId: r.roleId,
                 name: r.name,
                 legionName: r.legionName || oppo.name || "敌方俱乐部",
-                headImg: r.headImg || "/icons/xiaoyugan.png",
+                headImg: r.headImg || FALLBACK_AVATAR,
                 power: r.power,
               },
             });
@@ -3095,7 +3110,7 @@ const handleMatchDayChange = async (day: number) => {
         slot: Number(slotKey) || idx + 1,
         id: d.roleId,
         name: d.name || `对手成员${idx + 1}`,
-        headImg: d.headImg || "/icons/xiaoyugan.png",
+        headImg: d.headImg || FALLBACK_AVATAR,
         power: 0,
         score: d.score || 0,
         defeated: d.defeated || false,
@@ -3115,7 +3130,7 @@ const handleMatchDayChange = async (day: number) => {
       id: oppo.legionId || "未知",
       name: oppo.name,
       serverId: oppo.viewId ? `${oppo.viewId}` : "跨服",
-      logo: oppo.logo || "/icons/xiaoyugan.png",
+      logo: oppo.logo || FALLBACK_AVATAR,
       quenchNum: 0,
       power: oppo.power || 0,
       announcement: "营地挑战匹配对战俱乐部",
@@ -3193,7 +3208,7 @@ const openDuelModal = async (player: any) => {
               name: r.name, // 进攻的我方成员
               legionName:
                 r.legionName || battleInfo.value?.ownClub?.name || "我方俱乐部",
-              headImg: r.headImg || "/icons/xiaoyugan.png",
+              headImg: r.headImg || FALLBACK_AVATAR,
               power: r.power,
             },
           }));
@@ -3233,7 +3248,7 @@ const openDuelModal = async (player: any) => {
                   r.legionName ||
                   battleInfo.value?.opponentClub?.name ||
                   "敌方俱乐部",
-                headImg: r.headImg || "/icons/xiaoyugan.png",
+                headImg: r.headImg || FALLBACK_AVATAR,
                 power: r.power,
               },
             }));
@@ -3274,7 +3289,7 @@ const openDuelModal = async (player: any) => {
                   r.legionName ||
                   battleInfo.value?.opponentClub?.name ||
                   "敌方俱乐部",
-                headImg: r.headImg || "/icons/xiaoyugan.png",
+                headImg: r.headImg || FALLBACK_AVATAR,
                 power: r.power,
               },
             }));

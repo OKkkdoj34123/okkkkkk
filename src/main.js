@@ -3,7 +3,9 @@ import { createPinia } from "pinia";
 import { createApp } from "vue";
 
 import App from "./App.vue";
+import { applyThemePreference } from "./composables/useTheme";
 import router from "./router";
+import { assetUrl } from "./utils/assetPath";
 import "@arco-design/web-vue/dist/arco.css";
 import "virtual:uno.css";
 import "./assets/styles/global.scss";
@@ -15,39 +17,11 @@ const app = createApp(App);
 app.use(createPinia());
 app.use(router);
 app.use(naive);
+// 模板统一通过该函数解析 public 资源，兼容 GitHub Pages 子路径。
+app.config.globalProperties.$assetUrl = assetUrl;
 
-// 全局主题应用：从 localStorage 读取并设置 data-theme 属性
-const applyTheme = () => {
-  const saved = localStorage.getItem("theme") || "auto";
-  if (saved === "dark") {
-    document.documentElement.setAttribute("data-theme", "dark");
-  } else if (saved === "light") {
-    document.documentElement.removeAttribute("data-theme");
-  } else {
-    const prefersDark =
-      window.matchMedia &&
-      window.matchMedia("(prefers-color-scheme: dark)").matches;
-    if (prefersDark)
-      document.documentElement.setAttribute("data-theme", "dark");
-    else document.documentElement.removeAttribute("data-theme");
-
-    // 跟随系统变更
-    if (window.matchMedia) {
-      window
-        .matchMedia("(prefers-color-scheme: dark)")
-        .addEventListener("change", (e) => {
-          const t = localStorage.getItem("theme") || "auto";
-          if (t === "auto") {
-            if (e.matches)
-              document.documentElement.setAttribute("data-theme", "dark");
-            else document.documentElement.removeAttribute("data-theme");
-          }
-        });
-    }
-  }
-};
-
-applyTheme();
+// 挂载前应用已保存的主题，避免首屏闪烁；auto 不会固化为 light/dark。
+applyThemePreference();
 
 // GitHub Pages SPA 回退：404.html 把原始路径编码到 ?spa-redirect=，
 // 这里在挂载前用 history API 还原到真实路由。

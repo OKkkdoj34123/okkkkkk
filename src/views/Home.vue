@@ -5,7 +5,11 @@
       <div class="container">
         <div class="nav-content">
           <div class="nav-brand">
-            <img src="/icons/xiaoyugan.png" alt="XYZW" class="brand-logo" />
+            <img
+              :src="$assetUrl('/icons/xiaoyugan.png')"
+              alt="XYZW"
+              class="brand-logo"
+            />
             <span class="brand-text">XYZW 游戏管理系统</span>
           </div>
 
@@ -235,7 +239,11 @@
       <div class="container">
         <div class="footer-content">
           <div class="footer-brand">
-            <img src="/icons/xiaoyugan.png" alt="XYZW" class="footer-logo" />
+            <img
+              :src="$assetUrl('/icons/xiaoyugan.png')"
+              alt="XYZW"
+              class="footer-logo"
+            />
             <span class="footer-text">XYZW 游戏管理系统</span>
           </div>
           <div class="footer-links">

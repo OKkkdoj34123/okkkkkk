@@ -4,7 +4,7 @@
     <div class="card-header">
       <div class="header-left">
         <img
-          :src="task.icon || '/icons/ta.png'"
+          :src="task.icon || $assetUrl('/icons/ta.png')"
           :alt="task.title"
           class="task-icon"
         />

@@ -38,6 +38,7 @@ Thumbs.db
 logs
 *.log
 *.md
+!README.md
 # Runtime data
 pids
 *.pid

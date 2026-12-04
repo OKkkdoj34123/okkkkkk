@@ -4,18 +4,31 @@ import { listenForThemeChanges } from "@/utils/themeListener.js";
 // 全局响应式主题状态
 const isDark = ref(false);
 
-// 检查当前主题状态
-const checkCurrentTheme = () => {
-  return (
-    document.documentElement.classList.contains("dark") ||
-    document.documentElement.getAttribute("data-theme") === "dark"
+const applyDomTheme = (dark) => {
+  document.documentElement.classList.toggle("dark", dark);
+  document.documentElement.toggleAttribute("data-theme", dark);
+  document.body.classList.toggle("dark", dark);
+  document.body.toggleAttribute("data-theme", dark);
+};
+
+const dispatchThemeChange = (dark) => {
+  window.dispatchEvent(
+    new CustomEvent("theme-change", { detail: { isDark: dark } }),
   );
 };
 
-// 更新响应式状态
-const updateReactiveState = () => {
-  isDark.value = checkCurrentTheme();
-};
+/**
+ * Apply the saved theme without rewriting an explicit `auto` preference.
+ * @returns {boolean} Whether the applied theme is dark.
+ */
+export function applyThemePreference() {
+  const savedTheme = localStorage.getItem("theme") || "auto";
+  const prefersDark = window.matchMedia("(prefers-color-scheme: dark)").matches;
+  const dark = savedTheme === "dark" || (savedTheme === "auto" && prefersDark);
+  applyDomTheme(dark);
+  isDark.value = dark;
+  return dark;
+}
 
 /**
  * Share reactive theme state while owning each instance's DOM and media listeners.
@@ -25,64 +38,38 @@ export function useTheme() {
   let mutationObserver = null;
   let removeSystemThemeListener = null;
 
-  // 初始化主题
+  // 初始化主题（auto 保持跟随系统，不固化成 light/dark）
   const initTheme = () => {
-    const savedTheme = localStorage.getItem("theme");
-    const prefersDark = window.matchMedia(
-      "(prefers-color-scheme: dark)",
-    ).matches;
-
-    if (savedTheme === "dark" || (!savedTheme && prefersDark)) {
-      setDarkTheme();
-    } else {
-      setLightTheme();
-    }
-
-    // 立即更新响应式状态
-    updateReactiveState();
+    applyThemePreference();
   };
 
   // 设置深色主题
   const setDarkTheme = () => {
-    document.documentElement.classList.add("dark");
-    document.documentElement.setAttribute("data-theme", "dark");
-    document.body.classList.add("dark");
-    document.body.setAttribute("data-theme", "dark");
+    applyDomTheme(true);
     localStorage.setItem("theme", "dark");
-
-    // 立即更新响应式状态
     isDark.value = true;
-
-    // 触发主题更新事件
-    window.dispatchEvent(
-      new CustomEvent("theme-change", { detail: { isDark: true } }),
-    );
+    dispatchThemeChange(true);
   };
 
   // 设置浅色主题
   const setLightTheme = () => {
-    document.documentElement.classList.remove("dark");
-    document.documentElement.removeAttribute("data-theme");
-    document.body.classList.remove("dark");
-    document.body.removeAttribute("data-theme");
+    applyDomTheme(false);
     localStorage.setItem("theme", "light");
-
-    // 立即更新响应式状态
     isDark.value = false;
+    dispatchThemeChange(false);
+  };
 
-    // 触发主题更新事件
-    window.dispatchEvent(
-      new CustomEvent("theme-change", { detail: { isDark: false } }),
-    );
+  // 设置跟随系统
+  const setAutoTheme = () => {
+    localStorage.setItem("theme", "auto");
+    const dark = applyThemePreference();
+    dispatchThemeChange(dark);
   };
 
   // 切换主题
   const toggleTheme = () => {
-    if (isDark.value) {
-      setLightTheme();
-    } else {
-      setDarkTheme();
-    }
+    if (isDark.value) setLightTheme();
+    else setDarkTheme();
   };
 
   // 监听系统主题变化
@@ -91,7 +78,11 @@ export function useTheme() {
     removeSystemThemeListener?.();
     const mediaQuery = window.matchMedia("(prefers-color-scheme: dark)");
     const onChange = () => {
-      if (!localStorage.getItem("theme")) initTheme();
+      const savedTheme = localStorage.getItem("theme") || "auto";
+      if (savedTheme === "auto") {
+        const dark = applyThemePreference();
+        dispatchThemeChange(dark);
+      }
     };
     removeSystemThemeListener = listenForThemeChanges(mediaQuery, onChange);
   };
@@ -127,8 +118,13 @@ export function useTheme() {
   };
 
   // 获取当前主题
-  const getCurrentTheme = () => {
-    return isDark.value ? "dark" : "light";
+  const getCurrentTheme = () => (isDark.value ? "dark" : "light");
+
+  // 更新响应式状态
+  const updateReactiveState = () => {
+    isDark.value =
+      document.documentElement.classList.contains("dark") ||
+      document.documentElement.getAttribute("data-theme") === "dark";
   };
 
   // 组件挂载时初始化
@@ -148,6 +144,7 @@ export function useTheme() {
     toggleTheme,
     setDarkTheme,
     setLightTheme,
+    setAutoTheme,
     setupSystemThemeListener,
     getCurrentTheme,
     updateReactiveState,

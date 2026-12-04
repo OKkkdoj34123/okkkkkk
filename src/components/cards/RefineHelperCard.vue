@@ -1,7 +1,7 @@
 <template>
   <MyCard class="refine-helper" :status-class="{ active: state.isRunning }">
     <template #icon>
-      <img src="/icons/ta.png" alt="洗练图标" />
+      <img :src="$assetUrl('/icons/ta.png')" alt="洗练图标" />
     </template>
     <template #title>
       <h3>洗练助手</h3>

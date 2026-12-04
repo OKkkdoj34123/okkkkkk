@@ -99,12 +99,6 @@ html[data-theme="dark"] {
   color-scheme: dark;
 }
 
-/* 全局深色主题文字颜色 */
-html.dark *,
-html[data-theme="dark"] * {
-  color: #ffffff;
-}
-
 /* Naive UI 表单组件 */
 html.dark .n-form-item-label,
 html.dark .n-form-item-label__text,
@@ -180,30 +174,6 @@ html[data-theme="dark"] .n-tag {
   color: #ffffff !important;
 }
 
-/* 标题和文本 */
-html.dark h1,
-html.dark h2,
-html.dark h3,
-html.dark h4,
-html.dark h5,
-html.dark h6,
-html.dark p,
-html.dark span,
-html.dark div,
-html.dark label,
-html[data-theme="dark"] h1,
-html[data-theme="dark"] h2,
-html[data-theme="dark"] h3,
-html[data-theme="dark"] h4,
-html[data-theme="dark"] h5,
-html[data-theme="dark"] h6,
-html[data-theme="dark"] p,
-html[data-theme="dark"] span,
-html[data-theme="dark"] div,
-html[data-theme="dark"] label {
-  color: #ffffff !important;
-}
-
 /* 占位符文本 */
 html.dark .n-input__placeholder,
 html.dark ::placeholder,
@@ -229,51 +199,5 @@ body[data-theme="dark"] .n-popover-container {
   transition:
     background 0.3s ease,
     color 0.3s ease;
-}
-
-/* 全局样式重置 */
-* {
-  margin: 0;
-  padding: 0;
-  box-sizing: border-box;
-}
-
-html,
-body {
-  height: 100%;
-  font-family:
-    "SF Pro Display",
-    -apple-system,
-    BlinkMacSystemFont,
-    "Segoe UI",
-    "PingFang SC",
-    "Hiragino Sans GB",
-    "Microsoft YaHei",
-    "Helvetica Neue",
-    Helvetica,
-    Arial,
-    sans-serif;
-  color: var(--text-color);
-  transition: color 0.3s ease;
-}
-
-/* 滚动条样式 */
-::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
-}
-
-::-webkit-scrollbar-track {
-  background: rgba(255, 255, 255, 0.1);
-  border-radius: 3px;
-}
-
-::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.3);
-  border-radius: 3px;
-}
-
-::-webkit-scrollbar-thumb:hover {
-  background: rgba(255, 255, 255, 0.5);
 }
 </style>

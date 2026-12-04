@@ -1,9 +1,6 @@
 import { createRouter, createWebHistory } from "vue-router";
-import * as autoRoutes from "vue-router/auto-routes";
 import { useTokenStore } from "@/stores/tokenStore";
 import { isNowInLegionWarTime } from "@/utils/clubBattleUtils";
-
-const generatedRoutes = autoRoutes.routes ?? [];
 
 const my_routes = [
   {
@@ -114,15 +111,6 @@ const my_routes = [
         },
       },
       {
-        path: "daily-tasks",
-        name: "DailyTasks",
-        component: () => import("@/views/DailyTasks.vue"),
-        meta: {
-          title: "日常任务",
-          requiresToken: true,
-        },
-      },
-      {
         path: "batch-daily-tasks",
         name: "BatchDailyTasks",
         component: () => import("@/views/BatchDailyTasks.vue"),
@@ -140,9 +128,16 @@ const my_routes = [
           requiresToken: true,
         },
       },
-      // 增加自动路由引用
-      ...generatedRoutes,
     ],
+  },
+  {
+    path: "/changelog",
+    name: "Changelog",
+    component: () => import("@/views/Changelog.vue"),
+    meta: {
+      title: "更新日志",
+      requiresToken: false,
+    },
   },
   {
     path: "/websocket-test",
@@ -166,8 +161,6 @@ const my_routes = [
     path: "/game-roles",
     redirect: "/tokens",
   },
-  // 增加自动路由引用
-  ...generatedRoutes,
   {
     path: "/:pathMatch(.*)*",
     name: "NotFound",
@@ -189,9 +182,6 @@ const router = createRouter({
     }
   },
 });
-
-// 热更新路由
-autoRoutes.handleHotUpdate?.(router);
 
 // 导航守卫
 router.beforeEach((to, from, next) => {

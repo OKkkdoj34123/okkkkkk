@@ -6,10 +6,9 @@
  * 串台、连接冲突。这里把任务改为「排队执行」：到点的任务进入队列，前一个
  * 跑完再跑下一个，保证同一时刻只有一个定时任务在执行。
  *
- * 超时保护：单个任务最长执行 taskTimeoutMs（默认 60 分钟），超时后队列
- * 视为该任务失败并继续下一个，避免一个卡死的任务让整条队列（含恢复推关
- * 的信号）永久阻塞。注意 JS 无法强制中断 async 函数，超时任务本身可能仍在
- * 后台运行，但不再阻塞队列。
+ * 超时保护：单个任务达到 taskTimeoutMs 后会收到 AbortSignal，队列仍会等待
+ * 该任务真正结束并释放共享状态，再继续下一个任务。JavaScript 无法强制中断
+ * async 函数，因此“已超时”不能等同于“已停止”，否则后续任务会与旧任务并发。
  */
 
 /** 默认单任务超时：60 分钟 */
@@ -99,30 +98,46 @@ export class ScheduledTaskQueue {
         this._notify("start", { task, remaining: this.queue.length });
 
         let timer = null;
+        let timedOut = false;
+        const controller = new AbortController();
         try {
-          const work = Promise.resolve().then(() => this.executor(task));
-          const timeout = new Promise((_, reject) => {
+          const work = Promise.resolve().then(() =>
+            this.executor(task, { signal: controller.signal }),
+          );
+          const timeout = new Promise((resolve) => {
             timer = setTimeout(() => {
+              timedOut = true;
               this.currentTimedOut = true;
-              reject(
-                new Error(
-                  `任务执行超时（${this.taskTimeoutMs}ms）: ${task.name || task.id}`,
-                ),
+              const error = new Error(
+                `任务执行超时（${this.taskTimeoutMs}ms）: ${task.name || task.id}`,
               );
+              // Ask cooperative executors to stop, but never start another task
+              // until this one has actually settled and released shared state.
+              controller.abort(error);
+              this._notify("timeout", {
+                task,
+                error,
+                remaining: this.queue.length,
+              });
+              resolve();
             }, this.taskTimeoutMs);
           });
-          await Promise.race([work, timeout]);
-          if (this.currentTimedOut) {
-            this._notify("timeout", { task, remaining: this.queue.length });
+
+          await Promise.race([
+            work.then(() => false),
+            timeout.then(() => true),
+          ]);
+          if (timedOut) {
+            try {
+              await work;
+            } catch {
+              // The timeout event is authoritative; cleanup failures are task-local.
+            }
           } else {
             this._notify("completed", { task, remaining: this.queue.length });
           }
         } catch (error) {
-          this._notify(this.currentTimedOut ? "timeout" : "failed", {
-            task,
-            error,
-            remaining: this.queue.length,
-          });
+          this._notify("failed", { task, error, remaining: this.queue.length });
         } finally {
           if (timer) clearTimeout(timer);
           this.currentTask = null;

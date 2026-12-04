@@ -162,6 +162,12 @@ onMounted(() => {
 
 <style scoped>
 .changelog-page {
+  --bg-color: #f3f4f6;
+  --card-bg: #ffffff;
+  --border-color: #e5e7eb;
+  --text-primary: #1f2937;
+  --text-secondary: #6b7280;
+  --primary-color: #667eea;
   min-height: 100vh;
   background: var(--bg-color);
   padding: 40px 20px;
@@ -402,25 +408,14 @@ onMounted(() => {
   transform: translateY(-20px);
 }
 
-/* CSS 变量 */
-:root {
-  --bg-color: #f3f4f6;
-  --card-bg: #ffffff;
-  --border-color: #e5e7eb;
-  --text-primary: #1f2937;
-  --text-secondary: #6b7280;
-  --primary-color: #667eea;
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg-color: #111827;
-    --card-bg: #1f2937;
-    --border-color: #374151;
-    --text-primary: #f9fafb;
-    --text-secondary: #d1d5db;
-    --primary-color: #818cf8;
-  }
+/* CSS 变量：跟随应用主题 */
+[data-theme="dark"] .changelog-page {
+  --bg-color: #111827;
+  --card-bg: #1f2937;
+  --border-color: #374151;
+  --text-primary: #f9fafb;
+  --text-secondary: #d1d5db;
+  --primary-color: #818cf8;
 }
 
 /* 响应式设计 */

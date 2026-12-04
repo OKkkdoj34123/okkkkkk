@@ -153,6 +153,7 @@ import { useAuthStore } from "@/stores/auth";
 import { useGameRolesStore } from "@/stores/gameRoles";
 import { useLocalTokenStore } from "@/stores/localTokenManager";
 import { useTokenStore } from "@/stores/tokenStore";
+import { assetUrl } from "@/utils/assetPath";
 
 const router = useRouter();
 const message = useMessage();
@@ -352,7 +353,7 @@ const generateMockTasks = (roleId) => {
       id: `task_${roleId}_daily_signin`,
       title: "每日签到",
       subtitle: "登录游戏获取签到奖励",
-      icon: "/icons/ta.png",
+      icon: assetUrl("/icons/ta.png"),
       completed: false,
       canExecute: true,
       progress: { current: 0, total: 1 },
@@ -369,7 +370,7 @@ const generateMockTasks = (roleId) => {
       id: `task_${roleId}_daily_quest`,
       title: "完成日常任务",
       subtitle: "完成5个日常任务获得奖励",
-      icon: "/icons/ta.png",
+      icon: assetUrl("/icons/ta.png"),
       completed: false,
       canExecute: true,
       progress: { current: 2, total: 5 },
@@ -402,7 +403,7 @@ const generateMockTasks = (roleId) => {
       id: `task_${roleId}_guild_contribution`,
       title: "公会贡献",
       subtitle: "为公会贡献资源获得贡献点",
-      icon: "/icons/ta.png",
+      icon: assetUrl("/icons/ta.png"),
       completed: true,
       canExecute: false,
       progress: { current: 1, total: 1 },

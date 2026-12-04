@@ -4,7 +4,11 @@
     <nav class="dashboard-nav">
       <div class="nav-container">
         <div class="nav-brand">
-          <img src="/icons/xiaoyugan.png" alt="XYZW" class="brand-logo" />
+          <img
+            :src="$assetUrl('/icons/xiaoyugan.png')"
+            alt="XYZW"
+            class="brand-logo"
+          />
           <div class="brand-toggle" @click="isMobileMenuOpen = true">
             <n-icon>
               <Menu />
@@ -101,9 +105,11 @@
           <n-dropdown :options="userMenuOptions" @select="handleUserAction">
             <div class="user-info">
               <n-avatar
-                :src="selectedToken?.avatar || '/icons/xiaoyugan.png'"
+                :src="
+                  selectedToken?.avatar || $assetUrl('/icons/xiaoyugan.png')
+                "
                 size="medium"
-                fallback-src="/icons/xiaoyugan.png"
+                :fallback-src="$assetUrl('/icons/xiaoyugan.png')"
               />
               <span class="username">{{
                 selectedToken?.name || "未选择Token"
@@ -151,16 +157,6 @@
             <PersonCircle />
           </n-icon>
           <span>Token管理</span>
-        </router-link>
-        <router-link
-          to="/admin/daily-tasks"
-          class="drawer-item"
-          @click="isMobileMenuOpen = false"
-        >
-          <n-icon>
-            <Settings />
-          </n-icon>
-          <span>任务管理</span>
         </router-link>
         <router-link
           to="/admin/batch-daily-tasks"

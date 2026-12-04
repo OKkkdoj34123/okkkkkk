@@ -35,8 +35,8 @@ export const validateCronField = (field, min, max, fieldName) => {
       return { valid: false, message: `${fieldName}字段步长格式错误` };
     }
     const [range, stepStr] = parts;
-    const step = Number.parseInt(stepStr);
-    if (Number.isNaN(+step) || step <= 0) {
+    const step = Number(stepStr);
+    if (!Number.isInteger(step) || step <= 0) {
       return { valid: false, message: `${fieldName}字段步长必须是正整数` };
     }
 
@@ -69,8 +69,8 @@ export const validateCronField = (field, min, max, fieldName) => {
       return { valid: true };
     } else {
       // 单个数字作为起始值
-      const num = Number.parseInt(range);
-      if (Number.isNaN(+num) || num < min || num > max) {
+      const num = Number(range);
+      if (!Number.isInteger(num) || num < min || num > max) {
         return {
           valid: false,
           message: `${fieldName}字段起始值必须在${min}-${max}之间`,
@@ -117,8 +117,8 @@ export const validateCronField = (field, min, max, fieldName) => {
   // 7. 处理工作日 'W'
   if (field.endsWith("W")) {
     const dayStr = field.slice(0, -1);
-    const day = Number.parseInt(dayStr);
-    if (Number.isNaN(+day) || day < min || day > max) {
+    const day = Number(dayStr);
+    if (!Number.isInteger(day) || day < min || day > max) {
       return {
         valid: false,
         message: `${fieldName}字段工作日格式错误`,
@@ -150,8 +150,8 @@ export const validateCronField = (field, min, max, fieldName) => {
   // 9. 处理周字段的 'L' (例如 6L 表示最后一个周六)
   if (field.endsWith("L") && fieldName === "星期") {
     const dayStr = field.slice(0, -1);
-    const day = Number.parseInt(dayStr);
-    if (Number.isNaN(+day) || day < 0 || day > 7) {
+    const day = Number(dayStr);
+    if (!Number.isInteger(day) || day < 0 || day > 7) {
       return {
         valid: false,
         message: `${fieldName}字段格式错误`,
@@ -160,8 +160,8 @@ export const validateCronField = (field, min, max, fieldName) => {
     return { valid: true };
   }
 
-  const num = Number.parseInt(field);
-  if (Number.isNaN(+num) || num < min || num > max) {
+  const num = Number(field);
+  if (!Number.isInteger(num) || num < min || num > max) {
     return {
       valid: false,
       message: `${fieldName}字段必须在${min}-${max}之间`,
@@ -223,6 +223,22 @@ export const validateCronExpression = (expression) => {
 };
 
 /**
+ * Normalize parsed cron values for the supported field range.
+ * @param {Iterable<number>} values Parsed values.
+ * @param {number} min Field minimum.
+ * @param {number} max Field maximum.
+ * @returns {number[]} Normalized values.
+ */
+const normalizeCronValues = (values, min, max) => {
+  const normalized = Array.from(values);
+  // Cron 允许用 7 表示周日；Date#getDay() 只返回 0-6。
+  if (min === 0 && max === 7) {
+    return normalized.map((value) => (value === 7 ? 0 : value));
+  }
+  return normalized;
+};
+
+/**
  * 解析Cron字段，返回可能的值数组
  * @param {string} field - 字段值
  * @param {number} min - 最小值
@@ -240,7 +256,7 @@ export const parseCronField = (field, min, max) => {
       const partValues = parseCronField(part.trim(), min, max);
       partValues.forEach((value) => values.add(value));
     }
-    return Array.from(values);
+    return normalizeCronValues(values, min, max);
   }
 
   // 处理星号
@@ -248,13 +264,14 @@ export const parseCronField = (field, min, max) => {
     for (let i = min; i <= max; i++) {
       values.add(i);
     }
-    return Array.from(values);
+    return normalizeCronValues(values, min, max);
   }
 
   // 处理步长，如 */5 或 0/1 或 1-10/2
   if (field.includes("/")) {
     const [range, step] = field.split("/");
-    const stepNum = Number.parseInt(step);
+    const stepNum = Number(step);
+    if (!Number.isInteger(stepNum) || stepNum <= 0) return [];
 
     let start = min;
     let end = max;
@@ -266,7 +283,7 @@ export const parseCronField = (field, min, max) => {
         start = rangeStart;
         end = rangeEnd;
       } else {
-        start = Number.parseInt(range);
+        start = Number(range);
         end = max;
       }
     }
@@ -275,7 +292,7 @@ export const parseCronField = (field, min, max) => {
     for (let i = start; i <= end; i += stepNum) {
       values.add(i);
     }
-    return Array.from(values);
+    return normalizeCronValues(values, min, max);
   }
 
   // 处理范围，如 1-5
@@ -284,7 +301,7 @@ export const parseCronField = (field, min, max) => {
     for (let i = start; i <= end; i++) {
       values.add(i);
     }
-    return Array.from(values);
+    return normalizeCronValues(values, min, max);
   }
 
   // 处理不指定值 '?'
@@ -308,11 +325,11 @@ export const parseCronField = (field, min, max) => {
   }
 
   // 处理单个数字
-  const num = Number.parseInt(field);
-  if (!Number.isNaN(+num)) {
+  const num = Number(field);
+  if (Number.isInteger(num)) {
     values.add(num);
   }
-  return Array.from(values);
+  return normalizeCronValues(values, min, max);
 };
 
 /**
@@ -354,8 +371,8 @@ const getNearestWeekday = (year, month, targetDay) => {
  */
 const matchesWeekday = (date, field) => {
   if (!field.endsWith("W")) return false;
-  const targetDay = Number.parseInt(field.slice(0, -1));
-  if (Number.isNaN(+targetDay)) return false;
+  const targetDay = Number(field.slice(0, -1));
+  if (!Number.isInteger(targetDay)) return false;
 
   const nearestWeekday = getNearestWeekday(
     date.getFullYear(),
@@ -398,7 +415,8 @@ const matchesNthWeekday = (date, field) => {
  */
 const matchesLastWeekday = (date, field) => {
   if (!field.endsWith("L")) return false;
-  const targetDayOfWeek = Number.parseInt(field.slice(0, -1));
+  const targetDayOfWeek = Number(field.slice(0, -1));
+  if (!Number.isInteger(targetDayOfWeek)) return false;
 
   // 检查是否是目标周几
   const currentDayOfWeek = date.getDay();
@@ -433,6 +451,13 @@ export const calculateNextRuns = (
   dayOfWeekField,
   count = 5,
 ) => {
+  const validation = validateCronExpression(
+    [minuteField, hourField, dayOfMonthField, monthField, dayOfWeekField].join(
+      " ",
+    ),
+  );
+  if (!validation.valid) return [];
+
   const now = new Date();
   const nextRuns = [];
   const current = new Date(now);
@@ -577,6 +602,7 @@ export const calculateNextExecutionTime = (task) => {
     return nextRun;
   } else if (task.runType === "cron") {
     // For cron tasks, parse the cron expression
+    if (!validateCronExpression(task.cronExpression).valid) return null;
     const cronParts = task.cronExpression.split(" ").filter(Boolean);
     if (cronParts.length < 5) return null;
 
@@ -733,6 +759,7 @@ export const formatTimeDifference = (ms) => {
  * @returns {boolean} - 是否匹配
  */
 export const matchesCronExpression = (cronExpression, now = new Date()) => {
+  if (!validateCronExpression(cronExpression).valid) return false;
   const cronParts = cronExpression.split(" ").filter(Boolean);
   if (cronParts.length < 5) return false;
 

@@ -4901,9 +4901,19 @@ const verifyTaskDependencies = async (task) => {
  * 避免多个任务并发改写 selectedTokens 造成账号串台/连接冲突。
  */
 const scheduledTaskQueue = new ScheduledTaskQueue(
-  async (task) => {
-    // 统一执行入队任务自带的回调（定时任务 / 开始执行 / 分批执行）
-    await task.run();
+  async (task, context) => {
+    const signal = context?.signal;
+    const requestStop = () => {
+      shouldStop.value = true;
+    };
+    if (signal?.aborted) requestStop();
+    signal?.addEventListener("abort", requestStop, { once: true });
+    try {
+      // 统一执行入队任务自带的回调（定时任务 / 开始执行 / 分批执行）
+      await task.run(context);
+    } finally {
+      signal?.removeEventListener("abort", requestStop);
+    }
   },
   {
     taskTimeoutMs:
@@ -4934,7 +4944,7 @@ scheduledTaskQueue.onChange((event, detail) => {
   } else if (event === "timeout") {
     addLog({
       time: new Date().toLocaleTimeString(),
-      message: `=== 任务 ${detail.task.name} 超时，队列已跳过继续执行后续任务 ===`,
+      message: `=== 任务 ${detail.task.name} 超时，已请求停止；队列等待其释放资源后再继续 ===`,
       type: "error",
     });
   }
@@ -4958,7 +4968,7 @@ const enqueueScheduledTask = (task) =>
   enqueueQueueTask({
     id: `sched:${task.id}`,
     name: `定时任务 ${task.name}`,
-    run: () => executeScheduledTask(task),
+    run: (context) => executeScheduledTask(task, context),
   });
 
 /** 等待某个任务（含排队时间）从队列消失，用于手动执行的结果提示 */
@@ -6751,7 +6761,7 @@ const enqueueStartBatch = () => {
   const result = enqueueQueueTask({
     id: MANUAL_BATCH_ID,
     name: "手动批量执行（日常任务）",
-    run: () => startBatch(),
+    run: (context) => startBatch(context),
   });
   if (!result.enqueued) {
     message.info(`开始执行未开始：${result.reason}`);
@@ -6767,7 +6777,7 @@ const enqueueStartBatchInGroups = () => {
   const result = enqueueQueueTask({
     id: MANUAL_GROUPS_ID,
     name: "手动分批执行（日常任务）",
-    run: () => startBatchInGroups(),
+    run: (context) => startBatchInGroups(context),
   });
   if (!result.enqueued) {
     message.info(`分批执行未开始：${result.reason}`);

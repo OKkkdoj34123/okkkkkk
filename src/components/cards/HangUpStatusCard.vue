@@ -1,7 +1,7 @@
 <template>
   <MyCard class="hang-up" :status-class="{ active: hangUp.isActive }">
     <template #icon>
-      <img src="/icons/174061875626614.png" alt="挂机图标" />
+      <img :src="$assetUrl('/icons/174061875626614.png')" alt="挂机图标" />
     </template>
     <template #title>
       <h3>挂机时间</h3>

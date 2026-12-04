@@ -435,8 +435,18 @@ export const useBatchTaskRuntime = defineStore("batchTaskRuntime", () => {
     deps = buildDeps();
     taskRegistry = buildTaskRegistry();
     queue = new ScheduledTaskQueue(
-      async (task) => {
-        await task.run();
+      async (task, context) => {
+        const signal = context?.signal;
+        const requestStop = () => {
+          shouldStop.value = true;
+        };
+        if (signal?.aborted) requestStop();
+        signal?.addEventListener("abort", requestStop, { once: true });
+        try {
+          await task.run(context);
+        } finally {
+          signal?.removeEventListener("abort", requestStop);
+        }
       },
       {
         taskTimeoutMs:
