@@ -17,8 +17,13 @@ export function createConnectionManager({ tokenStore, batchSettings, addLog }) {
   /**
    * 等待连接槽位
    */
-  const waitForConnectionSlot = async () => {
+  const waitForConnectionSlot = async (timeout = 60000) => {
+    const start = Date.now();
     while (connectionQueue.active >= batchSettings.maxActive) {
+      // 防止槽位泄漏时永久卡死：超时抛错，让上层标记该账号失败并继续
+      if (Date.now() - start >= timeout) {
+        throw new Error("等待连接槽位超时");
+      }
       await new Promise((r) => setTimeout(r, 1000));
     }
     connectionQueue.active++;
@@ -57,7 +62,12 @@ export function createConnectionManager({ tokenStore, batchSettings, addLog }) {
    * @param {object} tokens - Tokens列表
    * @param {number} maxRetries - 最大重试次数
    */
-  const ensureConnection = async (tokenId, tokens, maxRetries = 2) => {
+  const ensureConnection = async (
+    tokenId,
+    tokens,
+    maxRetries = 2,
+    onSlotChange = null,
+  ) => {
     const latestToken = tokens.find((t) => t.id === tokenId);
     if (!latestToken) {
       throw new Error(`Token not found: ${tokenId}`);
@@ -67,52 +77,53 @@ export function createConnectionManager({ tokenStore, batchSettings, addLog }) {
     let connected = status === "connected";
 
     if (!connected) {
-      // 等待连接槽位，限制并发连接数
+      // 等待连接槽位，限制并发连接数。
+      // 拿到槽位后立即通知调用方「本账号持有槽位」，由对方在结束时释放；
+      // 不能用 before/after 差值推断（等待期间他人释放会导致误判、槽位泄漏）。
       await waitForConnectionSlot();
+      if (typeof onSlotChange === "function") onSlotChange(true);
 
-      addLog({
-        time: new Date().toLocaleTimeString(),
-        message: `正在连接... (队列: ${connectionQueue.active}/${batchSettings.maxActive})`,
-        type: "info",
-      });
+      // 首次连接 + 最多 maxRetries 次重连，每次退避递增（1x/2x/3x），
+      // 避免「只重连一次就放弃」以及瞬时抖动导致的误失败。
+      let attempt = 0;
+      while (!connected && attempt <= maxRetries) {
+        if (attempt > 0) {
+          const delay = batchSettings.reconnectDelay * attempt;
+          addLog({
+            time: new Date().toLocaleTimeString(),
+            message: `连接超时，${attempt}/${maxRetries} 次重连，等待 ${delay}ms...`,
+            type: "warning",
+          });
+          tokenStore.closeWebSocketConnection(tokenId);
+          await new Promise((r) => setTimeout(r, delay));
+          addLog({
+            time: new Date().toLocaleTimeString(),
+            message: `正在重连 (${attempt}/${maxRetries})...`,
+            type: "info",
+          });
+        } else {
+          addLog({
+            time: new Date().toLocaleTimeString(),
+            message: `正在连接... (队列: ${connectionQueue.active}/${batchSettings.maxActive})`,
+            type: "info",
+          });
+        }
 
-      tokenStore.createWebSocketConnection(
-        tokenId,
-        latestToken.token,
-        latestToken.wsUrl,
-      );
-      connected = await waitForConnection(tokenId);
-
-      if (!connected && maxRetries > 0) {
-        addLog({
-          time: new Date().toLocaleTimeString(),
-          message: `连接超时，尝试重连...`,
-          type: "warning",
-        });
-
-        tokenStore.closeWebSocketConnection(tokenId);
-        await new Promise((r) => setTimeout(r, batchSettings.reconnectDelay));
-
-        addLog({
-          time: new Date().toLocaleTimeString(),
-          message: `正在重连...`,
-          type: "info",
-        });
-
-        const refreshedToken = tokens.find((t) => t.id === tokenId);
+        const currentToken = tokens.find((t) => t.id === tokenId);
         tokenStore.createWebSocketConnection(
           tokenId,
-          refreshedToken.token,
-          refreshedToken.wsUrl,
+          currentToken.token,
+          currentToken.wsUrl,
         );
-
         connected = await waitForConnection(tokenId);
+        attempt++;
       }
 
       if (!connected) {
-        // 连接失败，释放槽位
+        // 连接失败，释放槽位并通知调用方不再持有
         releaseConnectionSlot();
-        throw new Error("连接失败 (重试后仍超时)");
+        if (typeof onSlotChange === "function") onSlotChange(false);
+        throw new Error(`连接失败 (重试 ${maxRetries} 次仍超时)`);
       }
     }
 

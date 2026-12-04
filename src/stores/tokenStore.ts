@@ -812,16 +812,45 @@ export const useTokenStore = defineStore("tokens", () => {
         return null;
       }
 
-      // 3. 更新跨标签页状态为连接中
-      updateCrossTabConnectionState(tokenId, "connecting");
+      // 3. 已有可用连接直接复用，绝不关闭重建。
+      // 推关/定时/批量三条链路都会调用创建函数，若无条件关闭现有连接，
+      // 会互相踢线形成「断开→重连→再踢」的乒乓，37 账号并发时表现为集体掉线。
+      const existing = wsConnections.value[tokenId];
+      if (
+        existing?.status === "connected" &&
+        existing.client?.connected &&
+        existing.client?.socket?.readyState === WebSocket.OPEN
+      ) {
+        wsLogger.debug(`复用现有连接: ${tokenId}`);
+        releaseConnectionLock(tokenId, "connect");
+        return existing.client;
+      }
 
-      // 4. 如果存在现有连接，先优雅关闭
-      if (wsConnections.value[tokenId]) {
-        wsLogger.debug(`优雅关闭现有连接: ${tokenId}`);
+      // 4. 底层 client 正在自动重连时，先等它完成，避免上层重复建连互相踢线
+      if (existing?.client?.isReconnecting) {
+        for (let i = 0; i < 25 && existing.client.isReconnecting; i++) {
+          await new Promise((r) => setTimeout(r, 200));
+        }
+        if (
+          existing.client.connected &&
+          existing.client.socket?.readyState === WebSocket.OPEN
+        ) {
+          wsLogger.debug(`底层重连已完成，复用连接: ${tokenId}`);
+          releaseConnectionLock(tokenId, "connect");
+          return existing.client;
+        }
+      }
+
+      // 5. 仅当现有连接确实不可用时，才优雅关闭后重建
+      if (existing) {
+        wsLogger.debug(`优雅关闭不可用连接: ${tokenId}`);
         await closeWebSocketConnectionAsync(tokenId);
       }
 
-      // 5. 解析token
+      // 6. 更新跨标签页状态为连接中
+      updateCrossTabConnectionState(tokenId, "connecting");
+
+      // 7. 解析token
       const parseResult = parseBase64Token(base64Token);
       let actualToken;
       if (parseResult.success) {

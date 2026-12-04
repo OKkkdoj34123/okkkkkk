@@ -539,8 +539,22 @@ function getWebSocketStatus(tokenId) {
   return tokenStore.getWebSocketStatus(tokenId) || "disconnected";
 }
 
+function getWebSocketClient(tokenId) {
+  return tokenStore.getWebSocketClient?.(tokenId) || null;
+}
+
 function isConnected(tokenId) {
-  return getWebSocketStatus(tokenId) === "connected";
+  // 不仅看 tokenStore 的 status，还要校验底层 client 的真实 socket 状态。
+  // 底层 reconnect 会先断开 socket 再延迟 1 秒重建，这段窗口里 status 仍是
+  // connected 但 socket 实际已关闭（幽灵连接）；若只信 status，会在倒计时里
+  // 误判为「已连接」不发消息，或反复触发「断开→重连」造成连接跳动。
+  if (getWebSocketStatus(tokenId) !== "connected") return false;
+  const client = getWebSocketClient(tokenId);
+  if (!client) return false;
+  if (client.connected === false) return false;
+  if (client.socket && client.socket.readyState !== WebSocket.OPEN)
+    return false;
+  return true;
 }
 
 function isRunning(tokenId) {
@@ -642,6 +656,7 @@ function initState(tokenId, tokenName) {
     bossLevel: 0, // bossName 对应的关卡，用于判断名称是否过期
     wins: 0,
     losses: 0,
+    errors: 0, // 传输层/连接异常次数（与「战斗失败」分开统计）
     retries: 0,
     maxRetries: maxRetries.value || 999999,
     battles: 0,
@@ -841,6 +856,20 @@ async function ensureConnected(tokenId, retryCount = 2) {
   if (!token) {
     addLog(tokenId, tokenName, "重连失败：未找到账号数据", "error");
     return false;
+  }
+
+  // 底层 client 可能已在自动重连中（reconnect 会先断开再延迟 1 秒重建）。
+  // 此时若上层再 createWebSocketConnection，会把刚要建的连接关掉，
+  // 形成「断开→重连→再断开」的反复跳动。先等底层重连完成即可。
+  const client = getWebSocketClient(tokenId);
+  if (client?.isReconnecting) {
+    for (let i = 0; i < 20 && client.isReconnecting; i++) {
+      await sleep(200);
+    }
+    if (isConnected(tokenId)) {
+      addLog(tokenId, tokenName, "底层自动重连已完成", "success");
+      return true;
+    }
   }
 
   for (let attempt = 0; attempt < retryCount; attempt++) {
@@ -1044,7 +1073,12 @@ async function runOneBattle(tokenId, tokenName) {
   if (!state || state.stopFlag) return { stopped: true };
 
   let battleTime = 0;
-  for (let attempt = 0; attempt < 2; attempt++) {
+  // 传输层重试：拿不到战斗时间就不能开打。WebSocket 类错误先重连且不消耗
+  // 重试次数；其他传输错误（超时/服务器未返回）按退避重试，避免一次抖动
+  // 就放弃整场战斗。连续失败达到上限才判定本次失败，交由外层暂停。
+  const MAX_TRANSPORT_RETRIES = 4;
+  let transportErrors = 0;
+  while (transportErrors < MAX_TRANSPORT_RETRIES && !state.stopFlag) {
     try {
       const response = await tokenStore.sendMessageWithPromise(
         tokenId,
@@ -1054,56 +1088,70 @@ async function runOneBattle(tokenId, tokenName) {
       );
       const body = responseBody(response);
       battleTime = pickNumber(body.battleTime, body.body?.battleTime) || 0;
-      const syncedLevel = pickNumber(
-        body.currLevel,
-        body.levelId,
-        body.body?.currLevel,
-      );
-      const syncedBossName =
-        body.bossName || body.body?.bossName || body.role?.bossName || "";
 
-      if (syncedLevel !== null && syncedLevel !== state.level) {
-        applyLevel(state, syncedLevel, syncedBossName);
-        addLog(tokenId, tokenName, `等级同步：${syncedLevel}`, "info");
-        if (state.bossName) {
-          addLog(tokenId, tokenName, `BOSS：${state.bossName}`, "info");
+      // 拿到有效战斗时间才同步关卡信息，避免失败重试时反复刷日志
+      if (battleTime > 0) {
+        const syncedLevel = pickNumber(
+          body.currLevel,
+          body.levelId,
+          body.body?.currLevel,
+        );
+        const syncedBossName =
+          body.bossName || body.body?.bossName || body.role?.bossName || "";
+
+        if (syncedLevel !== null && syncedLevel !== state.level) {
+          applyLevel(state, syncedLevel, syncedBossName);
+          addLog(tokenId, tokenName, `等级同步：${syncedLevel}`, "info");
+          if (state.bossName) {
+            addLog(tokenId, tokenName, `BOSS：${state.bossName}`, "info");
+          }
+        } else if (syncedBossName && syncedBossName !== state.bossName) {
+          applyLevel(state, state.level, syncedBossName);
+          addLog(tokenId, tokenName, `BOSS同步：${syncedBossName}`, "info");
+        } else {
+          applyLevel(state, state.level);
         }
-      } else if (syncedBossName && syncedBossName !== state.bossName) {
-        applyLevel(state, state.level, syncedBossName);
-        addLog(tokenId, tokenName, `BOSS同步：${syncedBossName}`, "info");
-      } else {
-        applyLevel(state, state.level);
+        break;
       }
-      if (battleTime > 0) break;
 
-      state.losses += 1;
-      state.retries += 1;
+      transportErrors += 1;
+      state.errors += 1;
       state.lastError = "服务器未返回战斗时间";
       addLog(
         tokenId,
         tokenName,
-        `服务器未返回有效战斗时间，重试 ${state.retries}`,
+        `服务器未返回有效战斗时间，重试 ${transportErrors}/${MAX_TRANSPORT_RETRIES}`,
         "warning",
       );
     } catch (error) {
-      if (String(error?.message || "").includes("WebSocket") && attempt === 0) {
-        if (await ensureConnected(tokenId)) continue;
+      const isWsError = String(error?.message || "").includes("WebSocket");
+      if (isWsError) {
+        // 连接问题：重连成功则不消耗重试次数（连接恢复后原文重发）
+        if (await ensureConnected(tokenId)) {
+          addLog(tokenId, tokenName, "连接已恢复，重新获取战斗时间", "info");
+          continue;
+        }
       }
-
-      state.losses += 1;
-      state.retries += 1;
+      transportErrors += 1;
+      state.errors += 1;
       state.lastError = sanitizeError(error);
       addLog(
         tokenId,
         tokenName,
-        `计算战斗时间失败，重试 ${state.retries}：${state.lastError}`,
+        `计算战斗时间失败，重试 ${transportErrors}/${MAX_TRANSPORT_RETRIES}：${state.lastError}`,
         "error",
       );
-      return { success: false, error: state.lastError };
+    }
+    // 退避：失败后短暂等待再重发，避免瞬间冲击服务器
+    if (transportErrors < MAX_TRANSPORT_RETRIES) {
+      await sleep(500 * transportErrors);
     }
   }
 
   if (battleTime <= 0) {
+    // 传输重试已耗尽（4 次仍拿不到战斗时间）。这里计一次 push 失败，
+    // 由外层的 sleep + 下一轮重新进入本函数再次尝试，而不是立刻停止推图。
+    state.retries += 1;
     if (state.retries >= state.maxRetries) state.stopFlag = true;
     return { success: false, error: state.lastError };
   }
@@ -1434,7 +1482,7 @@ async function startOne(tokenId) {
       addLog(
         tokenId,
         tokenName,
-        `推图结束：${state.wins}胜 ${state.losses}败，共 ${state.battles} 场，耗时 ${elapsed}s`,
+        `推图结束：${state.wins}胜 ${state.losses}败，共 ${state.battles} 场，异常 ${state.errors} 次，耗时 ${elapsed}s`,
         state.wins > 0 ? "success" : "warning",
       );
       // 推图结束后再次查询火把状态

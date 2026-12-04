@@ -110,7 +110,12 @@ export const useBatchTaskRuntime = defineStore("batchTaskRuntime", () => {
   const autoScrollLog = ref(true);
 
   // 脱离 provider 的 message（headless 场景无 n-message-provider 上下文）
-  const { message } = createDiscreteApi(["message"]);
+  // 注意：createDiscreteApi 的 api 在 app.mount 时才注入，不能立即解构，
+  // 否则 message 恒为 undefined，任务末尾 toast 会抛 cannot read 'success'。
+  const discreteApi = createDiscreteApi(["message"]);
+  const message = discreteApi.message
+    ? discreteApi.message
+    : { success() {}, error() {}, warning() {}, info() {} };
 
   let tokenStore = null;
   let taskCoordinator = null;
@@ -130,11 +135,9 @@ export const useBatchTaskRuntime = defineStore("batchTaskRuntime", () => {
   let connManager = null;
   const ensureConnection = async (tokenId, maxRetries = 2, onSlotChange) => {
     const list = tokens.value;
-    const before = connectionQueue.active;
-    await connManager.ensureConnection(tokenId, list, maxRetries);
-    const owned = connectionQueue.active > before;
-    if (typeof onSlotChange === "function") onSlotChange(owned);
-    return owned;
+    // 槽位归属由 connectionManager 在拿到槽位时直接回调通知，
+    // 不能用 before/after 差值推断（等待期间他人释放会误判为未持有、导致槽位永久泄漏）。
+    await connManager.ensureConnection(tokenId, list, maxRetries, onSlotChange);
   };
   const releaseConnectionSlot = () => connManager.releaseConnectionSlot();
 
@@ -353,6 +356,16 @@ export const useBatchTaskRuntime = defineStore("batchTaskRuntime", () => {
             });
             continue;
           }
+          // 逐账号日志：让用户能看到定时任务在每个账号上的执行进度，
+          // 而不只是「任务开始/完成」两条总日志。
+          const batchNames = selectedTokens.value
+            .map((id) => tokens.value.find((t) => t.id === id)?.name || id)
+            .join("、");
+          addLog({
+            time: new Date().toLocaleTimeString(),
+            message: `任务「${name}」开始执行，涉及账号(${selectedTokens.value.length}): ${batchNames}`,
+            type: "info",
+          });
           try {
             if (
               [
@@ -369,6 +382,11 @@ export const useBatchTaskRuntime = defineStore("batchTaskRuntime", () => {
             } else {
               await fn();
             }
+            addLog({
+              time: new Date().toLocaleTimeString(),
+              message: `任务「${name}」执行完成，涉及账号(${selectedTokens.value.length}): ${batchNames}`,
+              type: "success",
+            });
           } catch (e) {
             addLog({
               time: new Date().toLocaleTimeString(),
