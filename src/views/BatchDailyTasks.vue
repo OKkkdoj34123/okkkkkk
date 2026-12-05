@@ -3201,13 +3201,10 @@ import {
   ref,
   watch,
 } from "vue";
+import { useBatchTaskRuntime } from "@/stores/batchTaskRuntime";
 import { $emit } from "@/stores/events/index.ts";
 import { useGlobalTaskScheduler } from "@/stores/globalTaskScheduler";
 import { LOG_SOURCE, useSharedLogCenter } from "@/stores/sharedLogCenter";
-import {
-  HANDOFF_TIMEOUT_MS,
-  useTaskCoordinator,
-} from "@/stores/taskCoordinator";
 import { gameTokens, tokenGroups, useTokenStore } from "@/stores/tokenStore";
 // Import batch task modules
 import {
@@ -4738,170 +4735,10 @@ onBeforeUnmount(() => {
 // 最小版本改造：到点触发交给全局调度器（App 层常驻），本页只注册执行回调。
 // 这样用户在「主线推关」页时定时任务依然能到点执行。
 const globalTaskScheduler = useGlobalTaskScheduler();
-const scheduleTaskExecution = () => {
-  // Log the start of the scheduler
-  addLog({
-    time: new Date().toLocaleTimeString(),
-    message: "=== 定时任务调度服务已启动 ===",
-    type: "info",
-  });
 
-  // 定时任务的 trigger 由 App 层的 batchTaskRuntime 统一注册（应用启动即装配），
-  // 这样即使直接打开推关页、从未访问本页，定时任务也能到点执行。
-  // 本页不再重复注册，避免覆盖引擎、造成双队列。
-  // 本页的「立即执行」按钮仍走自己的 enqueueScheduledTask（手动操作，与后台引擎互不冲突）。
-
-  // Health check every 5 minutes instead of 1 hour for more frequent safety checks
-  if (healthCheckInterval) {
-    clearInterval(healthCheckInterval);
-  }
-  healthCheckInterval = setInterval(healthCheck, 5 * 60 * 1000);
-
-  // Initial health check
-  healthCheck();
-};
-
-/** Resolve a configured task without evaluating user-controlled source code.
- * @param {string} taskName Stored task identifier.
- * @returns {Function|undefined} The registered task, or undefined for unknown names.
- */
-function getScheduledTask(taskName) {
-  const tasks = {
-    startBatch,
-    claimHangUpRewards,
-    batchAddHangUpTime,
-    resetBottles,
-    batchlingguanzi,
-    climbTower,
-    climbWeirdTower,
-    batchStudy,
-    batchOpenBox,
-    batchOpenBoxByPoints,
-    batchClaimBoxPointReward,
-    batchFish,
-    batchRecruit,
-    batchRedeemCodes,
-    batchbaoku13,
-    batchbaoku45,
-    batchmengjing,
-    batchclubsign,
-    batchCampChallenge,
-    batchCampChallengePet,
-    batchCampChallengeSmart,
-    batchCampClaimTasks,
-    batchApplyLegion,
-    batcharenafight,
-    batchTopUpFish,
-    batchTopUpArena,
-    batchClaimFreeEnergy,
-    skinChallenge,
-    legion_storebuygoods,
-    store_syncpurchaseconfig,
-    store_purchase,
-    collection_claimfreereward,
-    batchLegacyClaim,
-    batchLegacyGiftSendEnhanced,
-    batchUseItems,
-    batchMergeItems,
-    batchClaimPeachTasks,
-    batchGenieSweep,
-    batchBuyDreamItems,
-    batchXuanwuBlessing,
-  };
-  return Object.hasOwn(tasks, taskName) ? tasks[taskName] : undefined;
-}
-
-// Verify task dependencies - 只验证基础依赖，WebSocket连接由具体任务函数处理
-const verifyTaskDependencies = async (task) => {
-  addLog({
-    time: new Date().toLocaleTimeString(),
-    message: `=== 开始验证定时任务 ${task.name} 的依赖 ===`,
-    type: "info",
-  });
-
-  // Verify localStorage is available
-  try {
-    localStorage.setItem("test", "test");
-    localStorage.removeItem("test");
-    addLog({
-      time: new Date().toLocaleTimeString(),
-      message: "✅ localStorage可用",
-      type: "info",
-    });
-  } catch (error) {
-    addLog({
-      time: new Date().toLocaleTimeString(),
-      message: `❌ localStorage不可用: ${error.message}`,
-      type: "error",
-    });
-    return false;
-  }
-
-  // Verify token store is available
-  if (!tokenStore || !tokenStore.gameTokens) {
-    addLog({
-      time: new Date().toLocaleTimeString(),
-      message: "❌ Token存储不可用",
-      type: "error",
-    });
-    return false;
-  }
-
-  // Verify task functions exist
-  for (const taskName of task.selectedTasks) {
-    const taskFunction = getScheduledTask(taskName);
-    if (typeof taskFunction !== "function") {
-      addLog({
-        time: new Date().toLocaleTimeString(),
-        message: `❌ 任务函数不存在: ${taskName}`,
-        type: "error",
-      });
-      return false;
-    }
-  }
-
-  if (
-    task.selectedTasks.includes("batchApplyLegion") &&
-    !Number(task.legionApplyTargetId)
-  ) {
-    addLog({
-      time: new Date().toLocaleTimeString(),
-      message: `=== 定时任务 ${task.name} 缺少目标俱乐部ID ===`,
-      type: "error",
-    });
-    return false;
-  }
-
-  // 直接使用所有选中的token，WebSocket连接由具体任务函数内部管理
-  // ensureConnection函数会自动处理并行连接和连接池管理
-  const connectedTokens = task.selectedTokens.map((tokenId) => {
-    const tokenName =
-      tokenStore.gameTokens.find((t) => t.id === tokenId)?.name || tokenId;
-    return { id: tokenId, name: tokenName };
-  });
-
-  // Log connection status
-  addLog({
-    time: new Date().toLocaleTimeString(),
-    message: `✅ 将使用 ${connectedTokens.length} 个账号执行任务`,
-    type: "info",
-  });
-
-  // Store connected tokens for execution
-  task.connectedTokens = connectedTokens.map((t) => t.id);
-
-  addLog({
-    time: new Date().toLocaleTimeString(),
-    message: `=== 定时任务 ${task.name} 的依赖验证通过，将执行 ${connectedTokens.length} 个账号 ===`,
-    type: "success",
-  });
-  return true;
-};
-
-// Execute a scheduled task with dependency verification
 /**
- * 定时任务串行队列：到点的任务先入队，前一个跑完再执行下一个，
- * 避免多个任务并发改写 selectedTokens 造成账号串台/连接冲突。
+ * 手动批量任务队列：仅服务于「开始执行 / 分批执行」两个页面按钮。
+ * 定时任务已统一由 App 层 batchTaskRuntime 的队列执行，两者不再共用队列。
  */
 const scheduledTaskQueue = new ScheduledTaskQueue(
   async (task, context) => {
@@ -4912,7 +4749,6 @@ const scheduledTaskQueue = new ScheduledTaskQueue(
     if (signal?.aborted) requestStop();
     signal?.addEventListener("abort", requestStop, { once: true });
     try {
-      // 统一执行入队任务自带的回调（定时任务 / 开始执行 / 分批执行）
       await task.run(context);
     } finally {
       signal?.removeEventListener("abort", requestStop);
@@ -4924,36 +4760,23 @@ const scheduledTaskQueue = new ScheduledTaskQueue(
   },
 );
 scheduledTaskQueue.onChange((event, detail) => {
-  // 同步队列忙碌状态，让手动执行按钮在排队期间也保持禁用
   taskQueueBusy.value = scheduledTaskQueue.busy || scheduledTaskQueue.size > 0;
   if (event === "enqueued" && detail.position > 1) {
     addLog({
       time: new Date().toLocaleTimeString(),
-      message: `=== ${detail.task.name} 已排队（第 ${detail.position} 位），等待前一个任务完成 ===`,
-      type: "info",
-    });
-  } else if (event === "start" && detail.remaining > 0) {
-    addLog({
-      time: new Date().toLocaleTimeString(),
-      message: `=== 开始执行: ${detail.task.name}（队列中还有 ${detail.remaining} 个）===`,
-      type: "info",
-    });
-  } else if (event === "cleared") {
-    addLog({
-      time: new Date().toLocaleTimeString(),
-      message: `=== 已清空 ${detail.removed} 个排队中的任务 ===`,
+      message: `=== ${detail.task.name} 已排队（第 ${detail.position} 位）===`,
       type: "info",
     });
   } else if (event === "timeout") {
     addLog({
       time: new Date().toLocaleTimeString(),
-      message: `=== 任务 ${detail.task.name} 超时，已请求停止；队列等待其释放资源后再继续 ===`,
+      message: `=== 任务 ${detail.task.name} 超时，已请求停止 ===`,
       type: "error",
     });
   }
 });
 
-/** 统一的入队入口：把带 name/run 的任务对象加入串行队列 */
+/** 手动批量任务入队 */
 const enqueueQueueTask = (queueTask) => {
   const result = scheduledTaskQueue.enqueue(queueTask);
   if (!result.enqueued) {
@@ -4966,19 +4789,19 @@ const enqueueQueueTask = (queueTask) => {
   return result;
 };
 
-/** 定时任务入队（调度器与定时任务的手动立即执行都走这里） */
+// 定时任务统一委托给 App 层后台引擎队列：全局调度器的到点触发与页面的
+// 「立即执行」共用同一个队列实例与同一个任务 ID（sched:<id>），
+// 避免两套队列并发执行同一账号的定时任务。
+const batchTaskRuntime = useBatchTaskRuntime();
 const enqueueScheduledTask = (task) =>
-  enqueueQueueTask({
-    id: `sched:${task.id}`,
-    name: `定时任务 ${task.name}`,
-    run: (context) => executeScheduledTask(task, context),
-  });
+  batchTaskRuntime.enqueueScheduledTask(task);
 
-/** 等待某个任务（含排队时间）从队列消失，用于手动执行的结果提示 */
+/** 等待引擎队列中的定时任务结束（含排队时间），用于手动执行的结果提示 */
 const waitForTaskCompletion = (taskId) =>
   new Promise((resolve, reject) => {
-    if (!scheduledTaskQueue.has(taskId)) return resolve();
-    const off = scheduledTaskQueue.onChange((event, detail) => {
+    const queue = batchTaskRuntime.taskQueue;
+    if (!queue || !queue.has(taskId)) return resolve();
+    const off = queue.onChange((event, detail) => {
       if (
         (event === "completed" || event === "failed" || event === "cleared") &&
         detail?.task?.id === taskId
@@ -4989,9 +4812,8 @@ const waitForTaskCompletion = (taskId) =>
         else resolve();
         return;
       }
-      // 任务被清空时 detail 没有 task，兜底检查
       if (event === "idle" || event === "cleared") {
-        if (!scheduledTaskQueue.has(taskId)) {
+        if (!queue.has(taskId)) {
           off();
           resolve();
         }
@@ -4999,241 +4821,27 @@ const waitForTaskCompletion = (taskId) =>
     });
   });
 
-const executeScheduledTask = async (task) => {
+const scheduleTaskExecution = () => {
+  // Log the start of the scheduler
   addLog({
     time: new Date().toLocaleTimeString(),
-    message: `=== 开始执行定时任务: ${task.name} ===`,
+    message: "=== 定时任务调度服务已启动 ===",
     type: "info",
   });
 
-  try {
-    // Verify dependencies before executing task
-    const dependenciesValid = await verifyTaskDependencies(task);
-    if (!dependenciesValid) {
-      addLog({
-        time: new Date().toLocaleTimeString(),
-        message: `=== 定时任务 ${task.name} 依赖验证失败，取消执行 ===`,
-        type: "error",
-      });
-      return;
-    }
+  // 定时任务的 trigger 由 App 层的 batchTaskRuntime 统一注册（应用启动即装配），
+  // 这样即使直接打开推关页、从未访问本页，定时任务也能到点执行。
+  // 本页不再重复注册，避免覆盖引擎、造成双队列。
+  // 本页的「立即执行」按钮已委托同一个后台引擎队列，见 enqueueScheduledTask。
 
-    // Filter out tokens that don't exist in current tokens.value
-    const availableTokens = (
-      task.connectedTokens || task.selectedTokens
-    ).filter((tokenId) => {
-      return tokens.value.some((t) => t.id === tokenId);
-    });
-
-    const missingTokens = (task.connectedTokens || task.selectedTokens).filter(
-      (tokenId) => {
-        return !tokens.value.some((t) => t.id === tokenId);
-      },
-    );
-
-    if (missingTokens.length > 0) {
-      addLog({
-        time: new Date().toLocaleTimeString(),
-        message: `⚠️  跳过不存在的Token: ${missingTokens.join(", ")}`,
-        type: "warning",
-      });
-    }
-
-    if (availableTokens.length === 0) {
-      addLog({
-        time: new Date().toLocaleTimeString(),
-        message: `=== 定时任务 ${task.name} 没有可用的Token，取消执行 ===`,
-        type: "error",
-      });
-      return;
-    }
-
-    // 账号占用协调：只对【正在推关】的账号请求让出。
-    // 未推关的账号（例如定时任务选了 A/B/C，但只有 A/C 在推关）不会被阻塞，
-    // 定时任务可立即在 B 上执行——这就是账号级联动粒度。
-    // 等待有上限（YIELD_TIMEOUT），超时则照常执行。
-    const coordinator = useTaskCoordinator();
-    availableTokens.forEach((tokenId) => {
-      coordinator.requestForScheduled(tokenId);
-      // 引用计数：声明定时任务使用该账号的连接，避免推关停止时误关
-      tokenStore.acquireConnection(tokenId, "scheduled");
-    });
-    const yieldStart = Date.now();
-    let nextProgressLog = 10 * 1000;
-    while (Date.now() - yieldStart < HANDOFF_TIMEOUT_MS) {
-      const pending = coordinator.pendingHandoff(availableTokens);
-      if (pending.length === 0) break;
-      const elapsed = Date.now() - yieldStart;
-      if (elapsed >= nextProgressLog) {
-        addLog({
-          time: new Date().toLocaleTimeString(),
-          message: `=== 定时任务 ${task.name} 等待 ${pending.length} 个账号让出，已等待 ${Math.round(elapsed / 1000)} 秒 ===`,
-          type: "info",
-        });
-        nextProgressLog += 10 * 1000;
-      }
-      await new Promise((resolve) => setTimeout(resolve, 200));
-    }
-    if (coordinator.pendingHandoff(availableTokens).length > 0) {
-      addLog({
-        time: new Date().toLocaleTimeString(),
-        message: `=== 定时任务 ${task.name} 等待让出超时（${HANDOFF_TIMEOUT_MS / 1000} 秒），可能与推关并发，请缩短战斗或关闭联动 ===`,
-        type: "warning",
-      });
-    }
-
-    // 按分批延迟设置切分账号；未启用时整批执行，保持原有行为。
-    const batches = task.batchDelayEnabled
-      ? chunkTokens(availableTokens, normalizeBatchSize(task.batchSize))
-      : [availableTokens];
-    const delaySeconds = task.batchDelayEnabled
-      ? normalizeBatchDelay(task.batchDelaySeconds)
-      : 0;
-
-    if (task.batchDelayEnabled) {
-      addLog({
-        time: new Date().toLocaleTimeString(),
-        message: `=== 定时任务 ${task.name} 启用分批：${availableTokens.length} 个账号 / ${batches.length} 批，每批间隔 ${delaySeconds} 秒 ===`,
-        type: "info",
-      });
-    }
-
-    for (let batchIndex = 0; batchIndex < batches.length; batchIndex++) {
-      if (shouldStop.value) break;
-
-      if (batchIndex > 0 && delaySeconds > 0) {
-        addLog({
-          time: new Date().toLocaleTimeString(),
-          message: `=== 定时任务 ${task.name} 批间延迟 ${delaySeconds} 秒，准备第 ${batchIndex + 1}/${batches.length} 批 ===`,
-          type: "info",
-        });
-        const finished = await waitWithStop(
-          delaySeconds * 1000,
-          () => shouldStop.value,
-        );
-        if (!finished) break;
-      }
-
-      // 本批只处理切分出的账号
-      selectedTokens.value = [...batches[batchIndex]];
-
-      // Task types share account connections and run state; account-level concurrency stays inside each task.
-      for (const taskName of task.selectedTasks) {
-        if (shouldStop.value) break;
-
-        if (
-          ["batchbaoku45", "batchbaoku13"].includes(taskName) &&
-          !isbaokuActivityOpen.value
-        ) {
-          addLog({
-            time: new Date().toLocaleTimeString(),
-            message: `跳过任务: ${availableTasks.find((t) => t.value === taskName)?.label || taskName} (不在宝库开放时间)`,
-            type: "warning",
-          });
-          continue;
-        }
-
-        if (
-          ["batchmengjing", "batchBuyDreamItems"].includes(taskName) &&
-          !ismengjingActivityOpen.value
-        ) {
-          addLog({
-            time: new Date().toLocaleTimeString(),
-            message: `跳过任务: ${availableTasks.find((t) => t.value === taskName)?.label || taskName} (不在梦境开放时间)`,
-            type: "warning",
-          });
-          continue;
-        }
-
-        if (
-          ["batchTopUpArena", "batcharenafight"].includes(taskName) &&
-          !isarenaActivityOpen.value
-        ) {
-          addLog({
-            time: new Date().toLocaleTimeString(),
-            message: `跳过任务: ${availableTasks.find((t) => t.value === taskName)?.label || taskName} (不在竞技场开放时间)`,
-            type: "warning",
-          });
-          continue;
-        }
-
-        if (
-          [
-            "climbWeirdTower",
-            "batchUseItems",
-            "batchMergeItems",
-            "batchClaimFreeEnergy",
-          ].includes(taskName) &&
-          !isWeirdTowerActivityOpen.value
-        ) {
-          addLog({
-            time: new Date().toLocaleTimeString(),
-            message: `跳过任务: ${availableTasks.find((t) => t.value === taskName)?.label || taskName} (不在怪异塔开放时间)`,
-            type: "warning",
-          });
-          continue;
-        }
-
-        addLog({
-          time: new Date().toLocaleTimeString(),
-          message: `执行任务: ${availableTasks.find((t) => t.value === taskName)?.label || taskName}`,
-          type: "info",
-        });
-
-        // Call the task function dynamically
-        const taskFunction = getScheduledTask(taskName);
-        if (typeof taskFunction === "function") {
-          // For batch operations, pass isScheduledTask = true
-          // 具体的batch任务函数内部会使用ensureConnection管理并行连接
-          if (
-            [
-              "batchOpenBox",
-              "batchOpenBoxByPoints",
-              "batchFish",
-              "batchRecruit",
-              "batchLegacyGiftSendEnhanced",
-            ].includes(taskName)
-          ) {
-            await taskFunction(true);
-          } else if (taskName === "batchApplyLegion") {
-            await taskFunction(task.legionApplyTargetId);
-          } else {
-            await taskFunction();
-          }
-        } else {
-          addLog({
-            time: new Date().toLocaleTimeString(),
-            message: `任务函数不存在: ${taskName}`,
-            type: "error",
-          });
-        }
-      }
-    }
-
-    addLog({
-      time: new Date().toLocaleTimeString(),
-      message: `=== 定时任务执行完成: ${task.name} ===`,
-      type: "success",
-    });
-  } catch (error) {
-    addLog({
-      time: new Date().toLocaleTimeString(),
-      message: `=== 定时任务执行失败: ${error.message} ===`,
-      type: "error",
-    });
-    console.error(
-      `[${new Date().toISOString()}] Error executing scheduled task ${task.name}:`,
-      error,
-    );
-  } finally {
-    // 定时任务结束：释放账号占用，推关侧据此自动恢复
-    const coordinator = useTaskCoordinator();
-    availableTokens.forEach((tokenId) => {
-      coordinator.releaseFromScheduled(tokenId);
-      // 释放连接引用：只有另一使用者（推关）也不用了才真正关闭
-      tokenStore.releaseConnection(tokenId, "scheduled");
-    });
+  // Health check every 5 minutes instead of 1 hour for more frequent safety checks
+  if (healthCheckInterval) {
+    clearInterval(healthCheckInterval);
   }
+  healthCheckInterval = setInterval(healthCheck, 5 * 60 * 1000);
+
+  // Initial health check
+  healthCheck();
 };
 
 // 注: boxTypeOptions, fishTypeOptions 已从 @/utils/batch 导入
@@ -6487,12 +6095,8 @@ const tasksApex = createTasksApex(createTaskDeps());
 const { batchApexGuess } = tasksApex;
 
 const tasksCampChallenge = createTasksCampChallenge(createTaskDeps());
-const {
-  batchCampChallenge,
-  batchCampChallengePet,
-  batchCampChallengeSmart,
-  batchCampClaimTasks,
-} = tasksCampChallenge;
+const { batchCampChallenge, batchCampChallengePet, batchCampClaimTasks } =
+  tasksCampChallenge;
 const tasksXuanwuBlessing = createTasksXuanwuBlessing(createTaskDeps());
 const { batchXuanwuBlessing } = tasksXuanwuBlessing;
 

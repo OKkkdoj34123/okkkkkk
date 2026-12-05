@@ -40,6 +40,7 @@ import {
 import {
   connectionQueue,
   createConnectionManager,
+  getActivityStatus,
 } from "@/utils/batch/connectionManager";
 import { DailyTaskRunner } from "@/utils/dailyTaskRunner";
 import { ScheduledTaskQueue } from "@/utils/scheduledTaskQueue";
@@ -369,7 +370,48 @@ export const useBatchTaskRuntime = defineStore("batchTaskRuntime", () => {
         }
         selectedTokens.value = [...batches[i]];
         for (const name of task.selectedTasks || []) {
-          const fn = taskRegistry[name];
+          // 活动时段校验：原来只在页面版执行器中存在，移除第二套执行器后
+          // 必须在此保留，否则到点任务会在非开放时段运行。
+          const activity = getActivityStatus();
+          const closedWindow = [
+            [
+              ["batchbaoku45", "batchbaoku13"],
+              activity.isbaokuActivityOpen,
+              "宝库",
+            ],
+            [
+              ["batchmengjing", "batchBuyDreamItems"],
+              activity.ismengjingActivityOpen,
+              "梦境",
+            ],
+            [
+              ["batchTopUpArena", "batcharenafight"],
+              activity.isarenaActivityOpen,
+              "竞技场",
+            ],
+            [
+              [
+                "climbWeirdTower",
+                "batchUseItems",
+                "batchMergeItems",
+                "batchClaimFreeEnergy",
+              ],
+              activity.isWeirdTowerActivityOpen,
+              "怪异塔",
+            ],
+          ].find(([names, open]) => names.includes(name) && !open);
+          if (closedWindow) {
+            addLog({
+              time: new Date().toLocaleTimeString(),
+              message: `跳过任务: ${name}（不在${closedWindow[2]}开放时间）`,
+              type: "warning",
+            });
+            continue;
+          }
+
+          const fn = Object.hasOwn(taskRegistry, name)
+            ? taskRegistry[name]
+            : undefined;
           if (typeof fn !== "function") {
             addLog({
               time: new Date().toLocaleTimeString(),
@@ -480,11 +522,7 @@ export const useBatchTaskRuntime = defineStore("batchTaskRuntime", () => {
 
     globalScheduler.registerTrigger(
       (task) => {
-        queue.enqueue({
-          id: `sched:${task.id}`,
-          name: `定时任务 ${task.name}`,
-          run: () => executeScheduledTask(task),
-        });
+        enqueueScheduledTask(task);
       },
       (msg, type) =>
         addLog({ time: new Date().toLocaleTimeString(), message: msg, type }),
@@ -499,11 +537,24 @@ export const useBatchTaskRuntime = defineStore("batchTaskRuntime", () => {
     bootstrapped.value = true;
   };
 
+  /**
+   * 统一的定时任务入队入口。页面「立即执行」与全局调度器都走这里，
+   * 保证同一 task.id 只在一个队列中存在，避免两套队列并发操作同一账号。
+   */
+  const enqueueScheduledTask = (task) =>
+    queue.enqueue({
+      id: `sched:${task.id}`,
+      name: `定时任务 ${task.name}`,
+      run: () => executeScheduledTask(task),
+    });
+
   return {
     bootstrapped,
     logs,
     batchSettings,
     bootstrap,
     executeScheduledTask,
+    enqueueScheduledTask,
+    taskQueue: queue,
   };
 });
