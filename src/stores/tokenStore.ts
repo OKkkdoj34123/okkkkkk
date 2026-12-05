@@ -1580,6 +1580,18 @@ export const useTokenStore = defineStore("tokens", () => {
               }
             }
           }
+
+          // 连接仍活着时刷新跨标签页「我还在用」的标记。
+          // 之前只在连接切换时写一次，稳定连接 30 秒后会被其他标签页误判为下线，
+          // 于是重新建连并互相踢线。
+          if (
+            connection.status === "connected" &&
+            connection.client?.connected &&
+            (!connection.client.socket ||
+              connection.client.socket.readyState === WebSocket.OPEN)
+          ) {
+            updateCrossTabConnectionState(tokenId, "connected");
+          }
         });
 
         // 清理过期的连接锁（超过10分钟）

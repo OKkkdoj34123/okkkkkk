@@ -133,11 +133,27 @@ export class ScheduledTaskQueue {
             } catch {
               // The timeout event is authoritative; cleanup failures are task-local.
             }
+            // 超时是终态：通知等待中的 UI「失败」，否则按钮一直转圈。
+            this._notify("failed", {
+              task,
+              error: new Error(
+                `任务执行超时（${this.taskTimeoutMs}ms）: ${task.name || task.id}`,
+              ),
+              reason: "timeout",
+              remaining: this.queue.length,
+            });
           } else {
             this._notify("completed", { task, remaining: this.queue.length });
           }
         } catch (error) {
-          this._notify("failed", { task, error, remaining: this.queue.length });
+          // 超时分支已经发过终态，避免重复通知
+          if (!timedOut) {
+            this._notify("failed", {
+              task,
+              error,
+              remaining: this.queue.length,
+            });
+          }
         } finally {
           if (timer) clearTimeout(timer);
           this.currentTask = null;

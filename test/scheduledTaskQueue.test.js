@@ -164,6 +164,10 @@ test("timed-out task is asked to stop and never overlaps the next task", async (
   resolveStuck?.();
   while (queue.busy || queue.size > 0) await tick();
 
+  assert.ok(
+    events.includes("failed:stuck"),
+    "timeout also emits a terminal failed event",
+  );
   assert.ok(events.includes("completed:next"), "next task runs after cleanup");
   assert.equal(maxActive, 1, "timed-out work never overlaps the next task");
   assert.equal(queue.busy, false, "queue is idle after real completion");

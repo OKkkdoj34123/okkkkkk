@@ -43,7 +43,10 @@ import {
   getActivityStatus,
 } from "@/utils/batch/connectionManager";
 import { DailyTaskRunner } from "@/utils/dailyTaskRunner";
-import { ScheduledTaskQueue } from "@/utils/scheduledTaskQueue";
+import {
+  configureSharedTaskQueue,
+  sharedTaskQueue,
+} from "@/utils/taskExecutionQueue";
 
 const DEFAULT_BATCH_SETTINGS = {
   commandDelay: 500,
@@ -146,6 +149,50 @@ export const useBatchTaskRuntime = defineStore("batchTaskRuntime", () => {
   let deps = null;
   let taskRegistry = {};
   let queue = null;
+  let settingsListenerBound = false;
+
+  /**
+   * 同步页面保存的运行参数。后台引擎在 App 启动时装配一次，若不接受后续
+   * 配置变化，定时任务会一直使用旧的并发数/延迟/超时。
+   */
+  const applyBatchSettings = (settings) => {
+    if (!settings || typeof settings !== "object") return;
+    Object.keys(batchSettings).forEach((key) => {
+      if (settings[key] !== undefined) batchSettings[key] = settings[key];
+    });
+    // delayConfig 是建 deps 时拷贝出的快照，只更新 batchSettings 会让
+    // 任务工厂继续用旧的延迟值（页面改了设置但后台不生效）。
+    if (deps?.delayConfig) {
+      deps.delayConfig.command = batchSettings.commandDelay;
+      deps.delayConfig.task = batchSettings.taskDelay;
+      deps.delayConfig.action = batchSettings.actionDelay;
+      deps.delayConfig.battle = batchSettings.battleDelay;
+      deps.delayConfig.refresh = batchSettings.refreshDelay;
+      deps.delayConfig.long = batchSettings.longDelay;
+    }
+    if (queue) configureSharedTaskQueue(batchSettings.taskTimeoutMinutes);
+  };
+
+  const syncBatchSettings = (settings) => applyBatchSettings(settings);
+
+  const syncBatchSettingsFromStorage = () => {
+    try {
+      const raw = localStorage.getItem("batchSettings");
+      if (raw) applyBatchSettings(JSON.parse(raw));
+    } catch {
+      // 配置损坏时保留当前内存值，不影响正在运行的任务
+    }
+  };
+
+  const bindSettingsListener = () => {
+    if (settingsListenerBound || typeof window === "undefined") return;
+    settingsListenerBound = true;
+    window.addEventListener("storage", (event) => {
+      if (event.key === "batchSettings" || event.key === null) {
+        syncBatchSettingsFromStorage();
+      }
+    });
+  };
 
   const buildDeps = () => ({
     selectedTokens,
@@ -473,6 +520,9 @@ export const useBatchTaskRuntime = defineStore("batchTaskRuntime", () => {
       });
     } finally {
       if (renewTimer) clearInterval(renewTimer);
+      // 任务已正常结束：清掉提前预约记录。握手由 releaseFromScheduled
+      // 写成 released，推关方据此恢复，不能再走「取消预约」把信号抹掉。
+      globalScheduler?.clearPreemptRecords(task.id);
       available.forEach((id) => {
         if (taskCoordinator) taskCoordinator.releaseFromScheduled(id);
         tokenStore.releaseConnection(id, "scheduled");
@@ -491,6 +541,10 @@ export const useBatchTaskRuntime = defineStore("batchTaskRuntime", () => {
     taskCoordinator = useTaskCoordinator();
     globalScheduler = useGlobalTaskScheduler();
 
+    // 页面可能在引擎启动后才保存配置，这里先补一次再监听后续变化
+    syncBatchSettingsFromStorage();
+    bindSettingsListener();
+
     connManager = createConnectionManager({
       tokenStore,
       batchSettings,
@@ -498,32 +552,12 @@ export const useBatchTaskRuntime = defineStore("batchTaskRuntime", () => {
     });
     deps = buildDeps();
     taskRegistry = buildTaskRegistry();
-    queue = new ScheduledTaskQueue(
-      async (task, context) => {
-        const signal = context?.signal;
-        const requestStop = () => {
-          shouldStop.value = true;
-        };
-        if (signal?.aborted) requestStop();
-        signal?.addEventListener("abort", requestStop, { once: true });
-        try {
-          await task.run(context);
-        } finally {
-          signal?.removeEventListener("abort", requestStop);
-        }
-      },
-      {
-        taskTimeoutMs:
-          Math.max(1, Number(batchSettings.taskTimeoutMinutes) || 60) *
-          60 *
-          1000,
-      },
-    );
+    // 页面手动批量与后台定时任务共用同一个队列实例
+    queue = sharedTaskQueue;
+    configureSharedTaskQueue(batchSettings.taskTimeoutMinutes);
 
     globalScheduler.registerTrigger(
-      (task) => {
-        enqueueScheduledTask(task);
-      },
+      (task, options) => enqueueScheduledTask(task, options),
       (msg, type) =>
         addLog({ time: new Date().toLocaleTimeString(), message: msg, type }),
     );
@@ -533,6 +567,10 @@ export const useBatchTaskRuntime = defineStore("batchTaskRuntime", () => {
         taskCoordinator.requestForScheduled(id),
       );
     });
+    globalScheduler.registerPreemptCancel((record) => {
+      if (!taskCoordinator.isEnabled()) return;
+      taskCoordinator.releasePreemptHandshakes(record?.selectedTokens || []);
+    });
 
     bootstrapped.value = true;
   };
@@ -541,12 +579,44 @@ export const useBatchTaskRuntime = defineStore("batchTaskRuntime", () => {
    * 统一的定时任务入队入口。页面「立即执行」与全局调度器都走这里，
    * 保证同一 task.id 只在一个队列中存在，避免两套队列并发操作同一账号。
    */
-  const enqueueScheduledTask = (task) =>
-    queue.enqueue({
+  const enqueueScheduledTask = (task, options = {}) => {
+    // 只有到点触发路径持有租约。页面「立即执行」没有租约，
+    // 绝不能在这里续期/释放：那会误归还到点任务持有的跨标签租约，
+    // 让另一个标签页在任务仍在执行时抢跑同一任务。
+    const ownsLease = Boolean(options.ownsLease);
+    if (!ownsLease && globalScheduler?.isTaskLeasedByOther?.(task.id)) {
+      return { enqueued: false, reason: "任务已在其他标签页执行" };
+    }
+    const run = async () => {
+      // 到点触发时全局调度器已拿到跨标签页租约；执行期持续续期，
+      // 结束后归还，避免其他标签页在长任务运行中抢跑同一任务。
+      const leaseTimer =
+        globalScheduler && ownsLease
+          ? setInterval(
+              () => globalScheduler.renewTaskLease(task.id),
+              60 * 1000,
+            )
+          : null;
+      try {
+        return await executeScheduledTask(task);
+      } finally {
+        if (leaseTimer) clearInterval(leaseTimer);
+        if (ownsLease) globalScheduler?.releaseTaskLease(task.id);
+      }
+    };
+    const result = queue.enqueue({
       id: `sched:${task.id}`,
       name: `定时任务 ${task.name}`,
-      run: () => executeScheduledTask(task),
+      run,
+      onAbort: () => {
+        shouldStop.value = true;
+      },
     });
+    if (!result.enqueued && ownsLease) {
+      globalScheduler?.releaseTaskLease(task.id);
+    }
+    return result;
+  };
 
   return {
     bootstrapped,
@@ -555,6 +625,7 @@ export const useBatchTaskRuntime = defineStore("batchTaskRuntime", () => {
     bootstrap,
     executeScheduledTask,
     enqueueScheduledTask,
-    taskQueue: queue,
+    syncBatchSettings,
+    taskQueue: sharedTaskQueue,
   };
 });

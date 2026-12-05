@@ -40,16 +40,19 @@ const PUSHING_CLAIMS_KEY = "taskCoordinatorPushingClaims";
 export const REQUEST_TTL = 65 * 60 * 1000;
 /** 推关声明有效期：30 分钟（长于一场战斗），由推关循环定期刷新 */
 const CLAIM_TTL = 30 * 60 * 1000;
-/** ACK 等待上限：90 秒（一场战斗通常几十秒），超时则放弃握手照常执行 */
-export const ACK_TIMEOUT_MS = 90 * 1000;
-
 /**
- * 让出等待上限：请求方与推关方必须使用同一个值。
- * 之前请求方等 90 秒就照常执行，而推关方要等 65 分钟才放弃等待，
- * 长战斗结算期间定时任务会抢先执行，造成同账号并发战斗与
- * 「该账号的日常或挂机任务正在执行中」错误。
+ * 请求方等待推关 ACK 的上限：10 分钟。
+ * 这是「定时任务愿意等多久才拿到账号」的时间，不是推关方等待任务结束的时间。
  */
 export const HANDOFF_TIMEOUT_MS = 10 * 60 * 1000;
+
+/**
+ * 推关方等待定时任务释放的上限：略大于握手有效期（65 分钟）。
+ * 之前这里错误复用了请求方的 10 分钟，长任务超过 10 分钟后推关直接停止，
+ * 即使任务结束也不会恢复。现在超过一次任务的最长可能时长才放弃，
+ * 正常结束由 released 信号驱动，超时仅作为标签页崩溃后的兜底。
+ */
+export const PUSH_HANDOFF_TIMEOUT_MS = REQUEST_TTL + 60 * 1000;
 
 /** 账号占用者：idle 空闲 / pushing 推关中 / scheduled 定时任务中 */
 export const OWNER = {
@@ -329,6 +332,28 @@ export const useTaskCoordinator = defineStore("taskCoordinator", () => {
   };
 
   /**
+   * 取消「提前预约」但尚未真正开始执行的握手。
+   * 场景：任务在到点前被禁用/删除，推关方已 ACK 前我们撤掉请求，
+   * 避免推关白等一整个超时周期。已 ACK 或已执行中的握手不动。
+   */
+  const releasePreemptHandshakes = (tokenIds) => {
+    const handshakes = readHandshakes();
+    let changed = false;
+    (tokenIds || []).forEach((tokenId) => {
+      const h = handshakes[tokenId];
+      if (h && h.by === tabId && h.state === HANDSHAKE.REQUESTED) {
+        delete handshakes[tokenId];
+        changed = true;
+        const slot = ensureSlot(tokenId);
+        slot.scheduledWaiting = false;
+        slot.updatedAt = Date.now();
+      }
+    });
+    if (changed) writeHandshakes(handshakes);
+    return changed;
+  };
+
+  /**
    * 请求方在执行任务期间定期续期握手，防止长任务超过 TTL 后
    * 推关方误判「已释放」而提前恢复、造成同一账号并发战斗。
    * 仅续期本标签页发起且仍未 released 的记录。
@@ -400,20 +425,6 @@ export const useTaskCoordinator = defineStore("taskCoordinator", () => {
     }
   };
 
-  /** 推关确认已软暂停，定时任务正式接管账号（单标签页内） */
-  const ackPushPaused = (tokenId) => {
-    const slot = ensureSlot(tokenId);
-    slot.pushPaused = true;
-    if (slot.scheduledWaiting || slot.owner !== OWNER.PUSHING) {
-      slot.owner = OWNER.SCHEDULED;
-      slot.scheduledWaiting = false;
-      slot.updatedAt = Date.now();
-      return true;
-    }
-    slot.updatedAt = Date.now();
-    return false;
-  };
-
   /**
    * 推关在战斗结算后检查：若需要让出，确认并返回 true。
    * 同时处理跨标签页 ACK：写 acked 通知请求方。
@@ -476,13 +487,23 @@ export const useTaskCoordinator = defineStore("taskCoordinator", () => {
   );
 
   const reset = () => {
-    Object.keys(slots).forEach((id) => delete slots[id]);
-    // 关闭联动时清掉本标签页发起的握手记录
+    // 正在执行的定时任务不能被「关闭联动」抹掉，否则推关会误判账号已释放、
+    // 与仍在运行的任务并发。只清理已经结束或从未 ACK 的记录。
+    Object.keys(slots).forEach((id) => {
+      if (slots[id]?.owner === OWNER.SCHEDULED) return;
+      delete slots[id];
+    });
     try {
       const handshakes = readHandshakes();
       let changed = false;
       Object.keys(handshakes).forEach((id) => {
-        if (handshakes[id]?.by === tabId) {
+        const h = handshakes[id];
+        if (!h || h.by !== tabId) return;
+        const active =
+          h.state === HANDSHAKE.ACKED &&
+          Number.isFinite(h.expiresAt) &&
+          Date.now() < h.expiresAt;
+        if (!active) {
           delete handshakes[id];
           changed = true;
         }
@@ -508,11 +529,11 @@ export const useTaskCoordinator = defineStore("taskCoordinator", () => {
     acquireForPush,
     releaseFromPush,
     requestForScheduled,
-    ackPushPaused,
     ackForPush,
     hasAck,
     hasIncomingRequest,
     isReleased,
+    releasePreemptHandshakes,
     renewHandshake,
     claimPushing,
     unclaimPushing,

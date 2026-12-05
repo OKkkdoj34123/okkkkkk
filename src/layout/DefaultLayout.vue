@@ -200,8 +200,8 @@
         </router-link>
         <router-link
           to="/admin/legion-war"
-          class="nav-item"
-          active-class="active"
+          class="drawer-item"
+          @click="isMobileMenuOpen = false"
           v-if="isNowInLegionWarTime()"
         >
           <n-icon>

@@ -318,7 +318,7 @@ import {
 } from "vue";
 import { LOG_SOURCE, useSharedLogCenter } from "@/stores/sharedLogCenter";
 import {
-  HANDOFF_TIMEOUT_MS,
+  PUSH_HANDOFF_TIMEOUT_MS,
   useTaskCoordinator,
 } from "@/stores/taskCoordinator";
 import { useTokenStore } from "@/stores/tokenStore";
@@ -331,6 +331,10 @@ const MAX_LOGS = 2000;
 const KNOWLEDGE_COIN_ITEM_ID = 1024;
 // 火把信息刷新间隔（毫秒）
 const TORCH_REFRESH_INTERVAL = 30000;
+// 快速连败保护：5 分钟内失败 10 次就重连并清空失败计数，
+// 防止「0胜219败」这类服务器判定失败持续空转（异常重试另算）。
+const FAST_LOSS_WINDOW_MS = 5 * 60 * 1000;
+const FAST_LOSS_LIMIT = 10;
 
 const message = useMessage();
 const tokenStore = useTokenStore();
@@ -671,6 +675,7 @@ function initState(tokenId, tokenName) {
     startTime: Date.now(),
     consecutiveErrors: 0,
     maxConsecutiveErrors: 5,
+    recentLosses: [],
     // 火把相关
     torchType: 0,
     torchTypeName: "",
@@ -951,34 +956,71 @@ async function fetchTorchInfo(tokenId, tokenName, { silent = false } = {}) {
   }
 }
 
-async function initializeBattleData(tokenId, tokenName) {
-  try {
-    await tokenStore.sendMessageWithPromise(
-      tokenId,
-      "role_getroleinfo",
-      {},
-      10000,
-    );
-    const response = await tokenStore.sendMessageWithPromise(
-      tokenId,
-      "fight_startlevel",
-      {},
-      10000,
-    );
-    const version =
-      response?.battleData?.version || response?.body?.battleData?.version;
-    if (version) {
-      tokenStore.setBattleVersion(version);
-      addLog(tokenId, tokenName, `battleVersion: ${version}`, "info");
+async function initializeBattleData(tokenId, tokenName, maxAttempts = 3) {
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    if (!(await ensureConnected(tokenId))) return false;
+    try {
+      await tokenStore.sendMessageWithPromise(
+        tokenId,
+        "role_getroleinfo",
+        {},
+        10000,
+      );
+      const response = await tokenStore.sendMessageWithPromise(
+        tokenId,
+        "fight_startlevel",
+        {},
+        10000,
+      );
+      const version =
+        response?.battleData?.version || response?.body?.battleData?.version;
+      if (version) {
+        tokenStore.setBattleVersion(version);
+        addLog(tokenId, tokenName, `battleVersion: ${version}`, "info");
+        return true;
+      }
+      throw new Error("服务器未返回战斗版本");
+    } catch (error) {
+      addLog(
+        tokenId,
+        tokenName,
+        `初始化战斗数据失败（${attempt}/${maxAttempts}）：${sanitizeError(error)}`,
+        "warning",
+      );
+      if (attempt < maxAttempts) await sleep(500 * attempt);
     }
-  } catch (error) {
-    addLog(
-      tokenId,
-      tokenName,
-      `初始化战斗数据失败：${sanitizeError(error)}`,
-      "warning",
-    );
   }
+  return false;
+}
+
+/**
+ * 快速连败保护：服务器判定失败（非传输异常）也会计数。
+ * @returns {boolean} 是否已停止推关
+ */
+async function applyFastLossCircuit(tokenId, tokenName, state) {
+  const now = Date.now();
+  state.recentLosses = (state.recentLosses || []).filter(
+    (time) => now - time < FAST_LOSS_WINDOW_MS,
+  );
+  state.recentLosses.push(now);
+  if (state.recentLosses.length < FAST_LOSS_LIMIT) return false;
+
+  addLog(
+    tokenId,
+    tokenName,
+    `${FAST_LOSS_WINDOW_MS / 1000} 秒内失败 ${state.recentLosses.length} 次，尝试重连并重置失败计数`,
+    "warning",
+  );
+  state.recentLosses = [];
+  state.retries = 0;
+  state.consecutiveErrors = 0;
+  if (await ensureConnected(tokenId)) {
+    addLog(tokenId, tokenName, "重连成功，继续推图", "success");
+    return false;
+  }
+  state.lastError = "快速连败后重连失败";
+  state.stopFlag = true;
+  return true;
 }
 
 async function upgradeHangupReward(tokenId, tokenName) {
@@ -1074,6 +1116,18 @@ async function upgradeHangupReward(tokenId, tokenName) {
 async function runOneBattle(tokenId, tokenName) {
   const state = runningStates[tokenId];
   if (!state || state.stopFlag) return { stopped: true };
+
+  // 战斗命令需要 battleVersion。若初始化阶段没拿到（接口抖动/超时），
+  // 每场战斗前再试一次，避免拿着空版本一直撞墙。
+  if (tokenStore.gameData?.battleVersion == null) {
+    const ready = await initializeBattleData(tokenId, tokenName, 2);
+    if (!ready) {
+      state.retries += 1;
+      state.lastError = "战斗版本未就绪";
+      if (state.retries >= state.maxRetries) state.stopFlag = true;
+      return { success: false, error: state.lastError };
+    }
+  }
 
   let battleTime = 0;
   // 传输层重试：拿不到战斗时间就不能开打。WebSocket 类错误先重连且不消耗
@@ -1252,6 +1306,9 @@ async function runOneBattle(tokenId, tokenName) {
       state.losses += 1;
       state.retries += 1;
       state.lastError = body.code || body.msg || "服务器判定失败";
+      if (await applyFastLossCircuit(tokenId, tokenName, state)) {
+        return { success: false, error: state.lastError };
+      }
       if (state.retries >= state.maxRetries) {
         state.stopFlag = true;
         addLog(
@@ -1275,6 +1332,9 @@ async function runOneBattle(tokenId, tokenName) {
       state.consecutiveErrors += 1;
       state.lastError = errorMessage;
 
+      if (await applyFastLossCircuit(tokenId, tokenName, state)) {
+        return { success: false, error: state.lastError };
+      }
       if (state.consecutiveErrors >= state.maxConsecutiveErrors) {
         addLog(
           tokenId,
@@ -1430,18 +1490,26 @@ async function startOne(tokenId) {
           );
         }
         // 软等待：只 sleep + 检查，不关连接、不置 stopFlag。
-        // 退出条件：请求方写了 released（跨标签页）或本地 owner 不再是 scheduled，
-        // 或超过 10 分钟兜底（请求方标签页崩溃时不会永久卡住）。
-        const pausedAt = Date.now();
-        // 与定时任务侧共用同一常量，避免「请求方等 90 秒就执行、推关方等 65 分钟」的不对等
-        const HANDOFF_TIMEOUT = HANDOFF_TIMEOUT_MS;
+        // 正常退出：请求方写了 released（跨标签页）或本地 owner 不再是 scheduled。
+        // 兜底退出：超过握手有效期仍未收到释放信号（请求方标签页崩溃）。
+        // 注意：这里必须用「推关侧」的等待上限，不能用请求方等 ACK 的 10 分钟，
+        // 否则长定时任务超过 10 分钟后推关会停止且再也不恢复。
+        let waitDeadline = Date.now() + PUSH_HANDOFF_TIMEOUT_MS;
         while (
           runningStates[tokenId] &&
           !runningStates[tokenId].stopFlag &&
-          Date.now() - pausedAt < HANDOFF_TIMEOUT &&
+          Date.now() < waitDeadline &&
           !coordinator.isReleased(tokenId) &&
           coordinator.getSlot(tokenId).owner === "scheduled"
         ) {
+          const handshake = coordinator.getHandshake(tokenId);
+          if (Number.isFinite(handshake?.expiresAt)) {
+            // 任务执行期间会续期握手，等待期限跟着向后延，避免长任务中途误退。
+            waitDeadline = Math.max(
+              waitDeadline,
+              handshake.expiresAt + 60 * 1000,
+            );
+          }
           await sleep(2000);
         }
         if (coordinator.resumePush(tokenId)) {

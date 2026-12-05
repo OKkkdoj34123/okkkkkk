@@ -21,9 +21,18 @@ export function createConnectionManager({ tokenStore, batchSettings, addLog }) {
   /**
    * 等待连接槽位
    */
-  const waitForConnectionSlot = async (timeout = 60000) => {
+  const waitForConnectionSlot = async (
+    timeout = 60000,
+    shouldStop = () => false,
+  ) => {
     const start = Date.now();
     while (connectionQueue.active >= batchSettings.maxActive) {
+      // 用户点停止时立刻退出，不再占着等待队列
+      if (shouldStop()) {
+        const error = new Error("批量任务已停止，取消等待连接槽位");
+        error.interrupted = true;
+        throw error;
+      }
       // 防止槽位泄漏时永久卡死：超时抛错，让上层标记该账号失败并继续
       if (Date.now() - start >= timeout) {
         throw new Error("等待连接槽位超时");
@@ -71,6 +80,7 @@ export function createConnectionManager({ tokenStore, batchSettings, addLog }) {
     tokens,
     maxRetries = 2,
     onSlotChange = null,
+    shouldStop = () => false,
   ) => {
     const latestToken = tokens.find((t) => t.id === tokenId);
     if (!latestToken) {
@@ -84,7 +94,7 @@ export function createConnectionManager({ tokenStore, batchSettings, addLog }) {
       // 等待连接槽位，限制并发连接数。
       // 拿到槽位后立即通知调用方「本账号持有槽位」，由对方在结束时释放；
       // 不能用 before/after 差值推断（等待期间他人释放会导致误判、槽位泄漏）。
-      await waitForConnectionSlot();
+      await waitForConnectionSlot(60000, shouldStop);
       if (typeof onSlotChange === "function") onSlotChange(true);
 
       // 首次连接 + 最多 maxRetries 次重连，每次退避递增（1x/2x/3x），
@@ -226,8 +236,11 @@ export const getActivityStatus = () => {
     isarenaActivityOpen: hour >= 6 && hour < 22,
     // 当前活动周
     currentActivityWeek,
-    // 怪异塔活动开放 (黑市周)
-    isWeirdTowerActivityOpen: currentActivityWeek === "黑市周",
+    // 怪异塔活动开放 (黑市周，且周五 12 点后才开放)。
+    // 之前后台只判断「黑市周」，页面还要求周五 12 点后，导致周五上午
+    // 定时任务误跑怪异塔。统一在这里判定，页面与后台共用同一结果。
+    isWeirdTowerActivityOpen:
+      currentActivityWeek === "黑市周" && !(day === 5 && hour < 12),
   };
 };
 

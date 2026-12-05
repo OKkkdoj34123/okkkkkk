@@ -205,11 +205,13 @@ const uploadBin = (binFile: File) => {
       } else {
         message.success("Token读取成功，请检查角色名称等信息后提交");
       }
+      const parsedServer = `${roleMeta.server}${roleMeta.roleIndex}`;
       roleList.value.push({
         id: tokenId,
         token: roleToken,
         name: roleName,
-        server: `${roleMeta.server}${roleMeta.roleIndex}` || "",
+        // 文件名解析失败时保留旧账号的区服，不要用空字符串覆盖已有配置
+        server: parsedServer || existingToken?.server || "",
         wsUrl: importForm.wsUrl || existingToken?.wsUrl || "",
         importMethod: "bin",
         accountKey,

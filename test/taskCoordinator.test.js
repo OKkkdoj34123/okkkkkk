@@ -5,6 +5,7 @@ import {
   HANDOFF_TIMEOUT_MS,
   HANDSHAKE,
   OWNER,
+  PUSH_HANDOFF_TIMEOUT_MS,
   REQUEST_TTL,
   useTaskCoordinator,
 } from "../src/stores/taskCoordinator.js";
@@ -314,4 +315,40 @@ test("renewHandshake does not extend a released request", () => {
     false,
     "released request must not be renewed",
   );
+});
+
+test("push-side handoff wait outlives the longest scheduled task", () => {
+  assert.ok(
+    PUSH_HANDOFF_TIMEOUT_MS > REQUEST_TTL,
+    "push must wait past the handshake TTL, not just the request-side ACK wait",
+  );
+  assert.ok(PUSH_HANDOFF_TIMEOUT_MS > DEFAULT_TASK_TIMEOUT_MS);
+  assert.ok(PUSH_HANDOFF_TIMEOUT_MS > HANDOFF_TIMEOUT_MS);
+});
+
+test("turning coordination off keeps an active scheduled task protected", () => {
+  const c = setup(true);
+  writeClaim(A);
+  c.requestForScheduled(A);
+  c.pushYieldIfNeeded(A);
+  assert.equal(c.getHandshake(A).state, HANDSHAKE.ACKED);
+
+  c.setEnabled(false);
+  assert.ok(c.getHandshake(A), "active handshake must survive reset");
+  assert.equal(
+    c.getSlot(A).owner,
+    OWNER.SCHEDULED,
+    "active scheduled owner must survive reset",
+  );
+});
+
+test("canceled preempt removes only a not-yet-acked request", () => {
+  const c = setup(true);
+  writeClaim(A);
+  c.requestForScheduled(A);
+  assert.equal(c.getHandshake(A).state, HANDSHAKE.REQUESTED);
+
+  assert.equal(c.releasePreemptHandshakes([A]), true);
+  assert.equal(c.getHandshake(A), null);
+  assert.equal(c.getSlot(A).scheduledWaiting, false);
 });

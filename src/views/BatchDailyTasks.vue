@@ -3233,6 +3233,7 @@ import {
   fishTypeOptions,
   formationOptions,
   formatTimeDifference,
+  getActivityStatus,
   getTodayStartSec,
   isTodayAvailable,
   normalizeBatchDelay,
@@ -3252,7 +3253,10 @@ import { goldItemsConfig, merchantConfig } from "@/utils/dreamConstants";
 
 import { isSameGameValue } from "@/utils/gameValue.js";
 
-import { ScheduledTaskQueue } from "@/utils/scheduledTaskQueue.js";
+import {
+  configureSharedTaskQueue,
+  sharedTaskQueue,
+} from "@/utils/taskExecutionQueue.js";
 import { DEFAULT_WEIRD_TOWER_MAX_CLIMB } from "@/utils/towerClimbLimit.js";
 
 defineOptions({ name: "BatchDailyTasks" });
@@ -3350,38 +3354,10 @@ const isarenaActivityOpen = computed(() => {
   const hour = new Date().getHours();
   return hour >= 6 && hour < 22;
 });
-const getCurrentActivityWeek = computed(() => {
-  const now = new Date();
-  const start = new Date("2025-12-12T12:00:00"); // 起始时间：黑市周开始
-  const weekDuration = 7 * 24 * 60 * 60 * 1000; // 一周毫秒数
-  const cycleDuration = 3 * weekDuration; // 三周期毫秒数
-
-  const elapsed = now - start;
-  if (elapsed < 0) return null; // 活动开始前
-
-  const cyclePosition = elapsed % cycleDuration;
-
-  if (cyclePosition < weekDuration) {
-    return "黑市周";
-  } else if (cyclePosition < 2 * weekDuration) {
-    return "招募周";
-  } else {
-    return "宝箱周";
-  }
-});
-
-const isWeirdTowerActivityOpen = computed(() => {
-  if (getCurrentActivityWeek.value !== "黑市周") return false;
-
-  const now = new Date();
-  const day = now.getDay();
-  const hour = now.getHours();
-  // 如果是周五，必须在12点之后
-  if (day === 5) {
-    return hour >= 12;
-  }
-  return true;
-});
+// 与后台执行器共用同一个开放时段判定，避免页面/定时两边结论不一致
+const isWeirdTowerActivityOpen = computed(
+  () => getActivityStatus().isWeirdTowerActivityOpen,
+);
 
 // 获取本月第四个周日的日期
 const getFourthSundayOfMonth = () => {
@@ -3873,6 +3849,8 @@ const loadBatchSettings = () => {
 const saveBatchSettings = () => {
   try {
     localStorage.setItem("batchSettings", JSON.stringify(batchSettings));
+    // 同一标签页内不会触发 storage 事件，主动通知后台引擎更新运行参数
+    batchTaskRuntime.syncBatchSettings(batchSettings);
     message.success("定时批量任务设置已保存");
     showBatchSettingsModal.value = false;
   } catch (error) {
@@ -4737,28 +4715,12 @@ onBeforeUnmount(() => {
 const globalTaskScheduler = useGlobalTaskScheduler();
 
 /**
- * 手动批量任务队列：仅服务于「开始执行 / 分批执行」两个页面按钮。
- * 定时任务已统一由 App 层 batchTaskRuntime 的队列执行，两者不再共用队列。
+ * 手动批量任务与后台定时任务共用同一个串行队列。
+ * 这样「开始执行 / 分批执行」与到点定时任务不会并发操作同一账号。
  */
-const scheduledTaskQueue = new ScheduledTaskQueue(
-  async (task, context) => {
-    const signal = context?.signal;
-    const requestStop = () => {
-      shouldStop.value = true;
-    };
-    if (signal?.aborted) requestStop();
-    signal?.addEventListener("abort", requestStop, { once: true });
-    try {
-      await task.run(context);
-    } finally {
-      signal?.removeEventListener("abort", requestStop);
-    }
-  },
-  {
-    taskTimeoutMs:
-      Math.max(1, Number(batchSettings.taskTimeoutMinutes) || 60) * 60 * 1000,
-  },
-);
+const batchTaskRuntime = useBatchTaskRuntime();
+const scheduledTaskQueue = sharedTaskQueue;
+configureSharedTaskQueue(batchSettings.taskTimeoutMinutes);
 scheduledTaskQueue.onChange((event, detail) => {
   taskQueueBusy.value = scheduledTaskQueue.busy || scheduledTaskQueue.size > 0;
   if (event === "enqueued" && detail.position > 1) {
@@ -4778,7 +4740,12 @@ scheduledTaskQueue.onChange((event, detail) => {
 
 /** 手动批量任务入队 */
 const enqueueQueueTask = (queueTask) => {
-  const result = scheduledTaskQueue.enqueue(queueTask);
+  const result = scheduledTaskQueue.enqueue({
+    ...queueTask,
+    onAbort: () => {
+      shouldStop.value = true;
+    },
+  });
   if (!result.enqueued) {
     addLog({
       time: new Date().toLocaleTimeString(),
@@ -4789,10 +4756,8 @@ const enqueueQueueTask = (queueTask) => {
   return result;
 };
 
-// 定时任务统一委托给 App 层后台引擎队列：全局调度器的到点触发与页面的
-// 「立即执行」共用同一个队列实例与同一个任务 ID（sched:<id>），
-// 避免两套队列并发执行同一账号的定时任务。
-const batchTaskRuntime = useBatchTaskRuntime();
+// 定时任务统一委托给 App 层后台引擎：全局调度器的到点触发与页面的
+// 「立即执行」共用同一个队列实例与同一个任务 ID（sched:<id>）。
 const enqueueScheduledTask = (task) =>
   batchTaskRuntime.enqueueScheduledTask(task);
 
@@ -5852,18 +5817,22 @@ const waitForConnection = async (
   return false;
 };
 
-// 全局连接队列控制 - 限制并发连接数
+// 页面手动批量队列的连接并发控制
 const connectionQueue = { active: 0 };
 
-const waitForConnectionSlot = async () => {
+const waitForConnectionSlot = async (timeout = 60000) => {
+  const start = Date.now();
   while (connectionQueue.active >= batchSettings.maxActive) {
-    if (shouldStop.value) break;
+    if (shouldStop.value) {
+      const error = new Error("批量任务已停止，取消等待连接槽位");
+      error.interrupted = true;
+      throw error;
+    }
+    // 防止槽位泄漏时永久卡住
+    if (Date.now() - start >= timeout) {
+      throw new Error("等待连接槽位超时");
+    }
     await new Promise((r) => setTimeout(r, 1000));
-  }
-  if (shouldStop.value) {
-    const error = new Error("批量任务已停止，取消等待连接槽位");
-    error.interrupted = true;
-    throw error;
   }
   connectionQueue.active++;
 };
@@ -5875,11 +5844,8 @@ const releaseConnectionSlot = () => {
 };
 
 /**
- * Establish a connection and report whether this caller owns a queue slot.
- * @param {string} tokenId Account identity.
- * @param {number} maxRetries Whether connection retry is allowed.
- * @param {Function|null} onSlotChange Optional ownership notification.
- * @returns {Promise<boolean>} True after connection initialization.
+ * 首次连接 + maxRetries 次重连（调用方传 2，即最多尝试 3 次），
+ * 与后台连接管理器的重试次数保持一致；每次重连前退避递增。
  */
 const ensureConnection = async (
   tokenId,
@@ -5891,87 +5857,70 @@ const ensureConnection = async (
     throw new Error(`Token not found: ${tokenId}`);
   }
 
-  const status = tokenStore.getWebSocketStatus(tokenId);
-  let connected = status === "connected";
+  let connected = tokenStore.getWebSocketStatus(tokenId) === "connected";
 
   if (!connected) {
-    // 等待连接槽位，限制并发连接数
     await waitForConnectionSlot();
     onSlotChange?.(true);
 
-    addLog({
-      time: new Date().toLocaleTimeString(),
-      message: `正在连接... (队列: ${connectionQueue.active}/${batchSettings.maxActive})`,
-      type: "info",
-    });
+    let attempt = 0;
+    while (!connected && attempt <= maxRetries) {
+      if (attempt > 0) {
+        const delay = batchSettings.reconnectDelay * attempt;
+        addLog({
+          time: new Date().toLocaleTimeString(),
+          message: `连接超时，${attempt}/${maxRetries} 次重连，等待 ${delay}ms...`,
+          type: "warning",
+        });
+        try {
+          tokenStore.closeWebSocketConnection(tokenId);
+        } catch {}
+        await new Promise((r) => setTimeout(r, delay));
+      } else {
+        addLog({
+          time: new Date().toLocaleTimeString(),
+          message: `正在连接... (队列: ${connectionQueue.active}/${batchSettings.maxActive})`,
+          type: "info",
+        });
+      }
 
-    tokenStore.createWebSocketConnection(
-      tokenId,
-      latestToken.token,
-      latestToken.wsUrl,
-    );
-    connected = await waitForConnection(tokenId);
-
-    if (!connected && maxRetries > 0) {
-      addLog({
-        time: new Date().toLocaleTimeString(),
-        message: `连接超时，尝试重连...`,
-        type: "warning",
-      });
-
-      tokenStore.closeWebSocketConnection(tokenId);
-      await new Promise((r) => setTimeout(r, batchSettings.reconnectDelay));
-
-      addLog({
-        time: new Date().toLocaleTimeString(),
-        message: `正在重连...`,
-        type: "info",
-      });
-
-      const refreshedToken = tokens.value.find((t) => t.id === tokenId);
+      const currentToken = tokens.value.find((t) => t.id === tokenId);
       tokenStore.createWebSocketConnection(
         tokenId,
-        refreshedToken.token,
-        refreshedToken.wsUrl,
+        currentToken.token,
+        currentToken.wsUrl,
       );
-
       connected = await waitForConnection(tokenId);
+      attempt++;
     }
 
     if (!connected) {
-      // 连接失败，释放槽位
       try {
         tokenStore.closeWebSocketConnection(tokenId);
       } finally {
         releaseConnectionSlot();
         onSlotChange?.(false);
       }
-      throw new Error("连接失败 (重试后仍超时)");
+      throw new Error(`连接失败 (重试 ${maxRetries} 次仍超时)`);
     }
   }
 
   // 连接成功，槽位保持占用，直到任务完成后手动释放
-
-  // Initialize Game Data (Critical for Battle Version and Session)
   try {
-    // Fetch Role Info first (Standard flow)
     await tokenStore.sendMessageWithPromise(
       tokenId,
       "role_getroleinfo",
       {},
       5000,
     );
-
-    // Fetch Battle Version
     const res = await tokenStore.sendMessageWithPromise(
       tokenId,
       "fight_startlevel",
       {},
       5000,
     );
-    if (res?.battleData?.version) {
-      tokenStore.setBattleVersion(res.battleData.version);
-    }
+    const version = res?.battleData?.version || res?.body?.battleData?.version;
+    if (version) tokenStore.setBattleVersion(version);
   } catch (e) {
     addLog({
       time: new Date().toLocaleTimeString(),
@@ -6425,7 +6374,9 @@ const stopBatch = () => {
 <style scoped>
 .batch-daily-tasks {
   padding: 20px;
-  height: 100vh;
+  /* 顶部导航是 sticky 且占据 64px 文档高度，写死 100vh 会让内容多出一屏，
+     底部日志被父级 overflow:hidden 裁掉。这里扣掉导航高度。 */
+  height: calc(100vh - 64px);
   box-sizing: border-box;
   overflow: hidden;
 }
@@ -6449,7 +6400,11 @@ const stopBatch = () => {
   flex-shrink: 0;
   display: flex;
   flex-direction: column;
-  height: 700px;
+  /* 跟随左栏高度，而不是写死 700px：矮屏幕上固定高度会超出父容器并被裁切，
+     且父级 overflow:hidden 导致底部日志永远看不到。 */
+  height: 100%;
+  min-height: 0;
+  max-height: 100%;
 }
 
 .page-header {
@@ -6577,7 +6532,9 @@ const stopBatch = () => {
   border-radius: 4px;
   margin-top: 10px;
   font-family: monospace;
-  min-height: 200px;
+  /* flex 子项默认 min-height:auto，会撑开右栏导致整体溢出；
+     桌面端交给父容器限高，窄屏媒体查询里会重新给定 300px。 */
+  min-height: 0;
 }
 
 .log-item {
@@ -6736,9 +6693,11 @@ const stopBatch = () => {
 @media (max-width: 768px) {
   .batch-daily-tasks {
     padding: 12px;
-    height: 100vh;
-    overflow-y: auto;
-    overflow-x: hidden;
+    /* 992px 断点已改为页面自然滚动；这里若再改回 100vh + 内部滚动，
+       就会出现外层和日志区双重滚动条，手机上很难滑到内容底部。 */
+    height: auto;
+    min-height: calc(100vh - 56px);
+    overflow: visible;
   }
 
   .main-layout {

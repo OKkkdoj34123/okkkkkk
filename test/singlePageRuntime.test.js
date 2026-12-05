@@ -68,3 +68,83 @@ test("scheduler starts only after successful runtime bootstrap", async () => {
     "bootstrap must gate scheduler start via then (not finally)",
   );
 });
+
+test("manual batch and scheduled tasks share one serial queue", async () => {
+  const page = await read("../src/views/BatchDailyTasks.vue");
+  const runtime = await read("../src/stores/batchTaskRuntime.js");
+  assert.ok(page.includes("sharedTaskQueue"), "page uses the shared queue");
+  assert.ok(
+    !/new ScheduledTaskQueue\(/.test(page),
+    "page must not create a second queue",
+  );
+  assert.ok(runtime.includes("sharedTaskQueue"), "runtime uses the same queue");
+  assert.ok(
+    runtime.includes("syncBatchSettings"),
+    "runtime accepts config changes after bootstrap",
+  );
+});
+
+test("manual connection retries match the background policy", async () => {
+  const page = await read("../src/views/BatchDailyTasks.vue");
+  assert.ok(
+    /attempt <= maxRetries/.test(page),
+    "manual path must do initial try plus maxRetries retries",
+  );
+  assert.ok(
+    /waitForConnectionSlot = async \(timeout = 60000\)/.test(page),
+    "slot wait must have a 60s timeout",
+  );
+});
+
+test("active connection lease is refreshed while connected", async () => {
+  const source = await read("../src/stores/tokenStore.ts");
+  assert.ok(
+    /updateCrossTabConnectionState\(tokenId, "connected"\)/.test(source),
+    "keepalive must refresh the cross-tab lease",
+  );
+});
+
+test("log center survives refresh and syncs across tabs", async () => {
+  const source = await read("../src/stores/sharedLogCenter.js");
+  assert.ok(
+    source.includes('STORAGE_KEY = "sharedLogCenterLogs"'),
+    "logs must be persisted",
+  );
+  assert.ok(
+    source.includes('addEventListener("storage"'),
+    "logs must sync across tabs",
+  );
+});
+
+test("weird tower hours use one shared rule", async () => {
+  const manager = await read("../src/utils/batch/connectionManager.js");
+  const page = await read("../src/views/BatchDailyTasks.vue");
+  assert.ok(
+    /day === 5 && hour < 12/.test(manager),
+    "shared rule must include Friday noon cutoff",
+  );
+  assert.ok(
+    /getActivityStatus\(\)\.isWeirdTowerActivityOpen/.test(page),
+    "page must stop using a separate rule",
+  );
+});
+
+test("battle version retry and fast-loss circuit are present", async () => {
+  const source = await read("../src/views/PushingLevels.vue");
+  assert.ok(
+    /initializeBattleData\(tokenId, tokenName, 2\)/.test(source),
+    "missing battleVersion is re-fetched before each battle",
+  );
+  assert.ok(
+    source.includes("applyFastLossCircuit"),
+    "rapid consecutive losses must trigger a reconnect",
+  );
+});
+
+test("re-import keeps server when file metadata is missing", async () => {
+  const source = await read("../src/views/TokenImport/SingleBinTokenForm.vue");
+  assert.ok(
+    source.includes("parsedServer || existingToken?.server"),
+    "empty parsed server must not overwrite the existing account",
+  );
+});
