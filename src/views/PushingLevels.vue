@@ -317,7 +317,10 @@ import {
   watch,
 } from "vue";
 import { LOG_SOURCE, useSharedLogCenter } from "@/stores/sharedLogCenter";
-import { useTaskCoordinator } from "@/stores/taskCoordinator";
+import {
+  HANDOFF_TIMEOUT_MS,
+  useTaskCoordinator,
+} from "@/stores/taskCoordinator";
 import { useTokenStore } from "@/stores/tokenStore";
 import { checkUpgradeMilestone } from "@/utils/hangupMilestone.js";
 import { BOSS_NAMES } from "./boss_names.js";
@@ -1430,8 +1433,8 @@ async function startOne(tokenId) {
         // 退出条件：请求方写了 released（跨标签页）或本地 owner 不再是 scheduled，
         // 或超过 10 分钟兜底（请求方标签页崩溃时不会永久卡住）。
         const pausedAt = Date.now();
-        // 需大于定时任务最长时长（默认 60 分钟），否则长任务还没跑完推关就放弃等待
-        const HANDOFF_TIMEOUT = 65 * 60 * 1000;
+        // 与定时任务侧共用同一常量，避免「请求方等 90 秒就执行、推关方等 65 分钟」的不对等
+        const HANDOFF_TIMEOUT = HANDOFF_TIMEOUT_MS;
         while (
           runningStates[tokenId] &&
           !runningStates[tokenId].stopFlag &&

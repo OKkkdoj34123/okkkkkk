@@ -3204,7 +3204,10 @@ import {
 import { $emit } from "@/stores/events/index.ts";
 import { useGlobalTaskScheduler } from "@/stores/globalTaskScheduler";
 import { LOG_SOURCE, useSharedLogCenter } from "@/stores/sharedLogCenter";
-import { useTaskCoordinator } from "@/stores/taskCoordinator";
+import {
+  HANDOFF_TIMEOUT_MS,
+  useTaskCoordinator,
+} from "@/stores/taskCoordinator";
 import { gameTokens, tokenGroups, useTokenStore } from "@/stores/tokenStore";
 // Import batch task modules
 import {
@@ -5050,17 +5053,33 @@ const executeScheduledTask = async (task) => {
     // 定时任务可立即在 B 上执行——这就是账号级联动粒度。
     // 等待有上限（YIELD_TIMEOUT），超时则照常执行。
     const coordinator = useTaskCoordinator();
-    const YIELD_TIMEOUT = 90000; // 最长等待 90 秒（一场战斗通常几十秒）
     availableTokens.forEach((tokenId) => {
       coordinator.requestForScheduled(tokenId);
       // 引用计数：声明定时任务使用该账号的连接，避免推关停止时误关
       tokenStore.acquireConnection(tokenId, "scheduled");
     });
     const yieldStart = Date.now();
-    while (Date.now() - yieldStart < YIELD_TIMEOUT) {
+    let nextProgressLog = 10 * 1000;
+    while (Date.now() - yieldStart < HANDOFF_TIMEOUT_MS) {
       const pending = coordinator.pendingHandoff(availableTokens);
       if (pending.length === 0) break;
+      const elapsed = Date.now() - yieldStart;
+      if (elapsed >= nextProgressLog) {
+        addLog({
+          time: new Date().toLocaleTimeString(),
+          message: `=== 定时任务 ${task.name} 等待 ${pending.length} 个账号让出，已等待 ${Math.round(elapsed / 1000)} 秒 ===`,
+          type: "info",
+        });
+        nextProgressLog += 10 * 1000;
+      }
       await new Promise((resolve) => setTimeout(resolve, 200));
+    }
+    if (coordinator.pendingHandoff(availableTokens).length > 0) {
+      addLog({
+        time: new Date().toLocaleTimeString(),
+        message: `=== 定时任务 ${task.name} 等待让出超时（${HANDOFF_TIMEOUT_MS / 1000} 秒），可能与推关并发，请缩短战斗或关闭联动 ===`,
+        type: "warning",
+      });
     }
 
     // 按分批延迟设置切分账号；未启用时整批执行，保持原有行为。

@@ -14,6 +14,7 @@ import { createDiscreteApi } from "naive-ui";
 import { defineStore } from "pinia";
 import { computed, nextTick, reactive, ref } from "vue";
 import { LOG_SOURCE, useSharedLogCenter } from "@/stores/sharedLogCenter";
+import { HANDOFF_TIMEOUT_MS } from "@/stores/taskCoordinator";
 import {
   calculateMonthProgress,
   chunkTokens,
@@ -306,19 +307,40 @@ export const useBatchTaskRuntime = defineStore("batchTaskRuntime", () => {
     try {
       if (!available.length) return;
 
-      // 账号占用协调：只对正在推关的账号请求 ACK 握手
-      const YIELD_TIMEOUT = 90000;
+      // 账号占用协调：只对正在推关的账号请求 ACK 握手。
+      // 超时与推关侧 HANDOFF_TIMEOUT_MS 共用同一常量，并有进度日志，
+      // 避免「等待 90 秒后照常执行」与长战斗并发。
       available.forEach((id) => {
         if (taskCoordinator) taskCoordinator.requestForScheduled(id);
         tokenStore.acquireConnection(id, "scheduled");
       });
       const start = Date.now();
-      while (Date.now() - start < YIELD_TIMEOUT) {
+      let nextProgressLog = 10 * 1000;
+      while (Date.now() - start < HANDOFF_TIMEOUT_MS) {
         const pending = taskCoordinator
           ? taskCoordinator.pendingHandoff(available)
           : [];
         if (!pending.length) break;
+        const elapsed = Date.now() - start;
+        if (elapsed >= nextProgressLog) {
+          addLog({
+            time: new Date().toLocaleTimeString(),
+            message: `=== 定时任务 ${task.name} 等待 ${pending.length} 个账号让出，已等待 ${Math.round(elapsed / 1000)} 秒 ===`,
+            type: "info",
+          });
+          nextProgressLog += 10 * 1000;
+        }
         await new Promise((r) => setTimeout(r, 200));
+      }
+      const timedOut = taskCoordinator
+        ? taskCoordinator.pendingHandoff(available).length > 0
+        : false;
+      if (timedOut) {
+        addLog({
+          time: new Date().toLocaleTimeString(),
+          message: `=== 定时任务 ${task.name} 等待让出超时（${HANDOFF_TIMEOUT_MS / 1000} 秒），可能与推关并发，请缩短战斗或关闭联动 ===`,
+          type: "warning",
+        });
       }
 
       // 执行期心跳：每 2 分钟续期握手，防止长任务超过 TTL 后推关误判已释放

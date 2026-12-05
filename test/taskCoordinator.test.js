@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createPinia, setActivePinia } from "pinia";
 import {
+  HANDOFF_TIMEOUT_MS,
   HANDSHAKE,
   OWNER,
   REQUEST_TTL,
@@ -14,6 +15,24 @@ test("handshake TTL exceeds max task duration", () => {
     REQUEST_TTL > DEFAULT_TASK_TIMEOUT_MS,
     "handshake TTL must outlive the longest task, else push resumes mid-task",
   );
+});
+
+test("handoff timeout is long enough for a full battle to settle", () => {
+  assert.ok(
+    HANDOFF_TIMEOUT_MS >= DEFAULT_TASK_TIMEOUT_MS / 12,
+    "scheduled tasks must not give up waiting while a long battle is still running",
+  );
+});
+
+test("coordination switch is persisted as a shared value", () => {
+  const c = setup(false);
+  assert.equal(c.isEnabled(), false);
+  c.setEnabled(true);
+  assert.equal(localStorage.getItem("taskCoordinationEnabled"), "1");
+  assert.equal(c.isEnabled(), true);
+  c.setEnabled(false);
+  assert.equal(localStorage.getItem("taskCoordinationEnabled"), "0");
+  assert.equal(c.isEnabled(), false);
 });
 
 const setup = (enabled = false) => {

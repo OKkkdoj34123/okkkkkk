@@ -43,6 +43,14 @@ const CLAIM_TTL = 30 * 60 * 1000;
 /** ACK 等待上限：90 秒（一场战斗通常几十秒），超时则放弃握手照常执行 */
 export const ACK_TIMEOUT_MS = 90 * 1000;
 
+/**
+ * 让出等待上限：请求方与推关方必须使用同一个值。
+ * 之前请求方等 90 秒就照常执行，而推关方要等 65 分钟才放弃等待，
+ * 长战斗结算期间定时任务会抢先执行，造成同账号并发战斗与
+ * 「该账号的日常或挂机任务正在执行中」错误。
+ */
+export const HANDOFF_TIMEOUT_MS = 10 * 60 * 1000;
+
 /** 账号占用者：idle 空闲 / pushing 推关中 / scheduled 定时任务中 */
 export const OWNER = {
   IDLE: "idle",
@@ -90,9 +98,33 @@ const readEnabled = () => {
   }
 };
 
+/** 写入全局开关，供同一标签页与其他标签页共享同一份状态 */
+const writeEnabled = (value) => {
+  try {
+    // 保留 "0" 而非删除键，维持与既有备份/外部读取约定的兼容。
+    localStorage.setItem(COORDINATION_KEY, value ? "1" : "0");
+  } catch {
+    // localStorage 不可用（隐私模式等）时仅保留内存状态
+  }
+};
+
 export const useTaskCoordinator = defineStore("taskCoordinator", () => {
   /** 全局联动开关：默认关闭，打开才启用「定时任务+推关」协调 */
   const enabled = ref(readEnabled());
+
+  // 跨标签页同步：任一标签页切换开关后，其余标签页的 ref 必须同步更新，
+  // 否则会出现「推关页已开启、定时任务页仍按关闭逻辑执行」的单向握手失效。
+  if (
+    typeof window !== "undefined" &&
+    typeof window.addEventListener === "function"
+  ) {
+    window.addEventListener("storage", (event) => {
+      if (event.key === COORDINATION_KEY || event.key === null) {
+        enabled.value = readEnabled();
+      }
+    });
+  }
+
   /** 本标签页唯一标识 */
   const tabId = makeTabId();
 
@@ -327,11 +359,7 @@ export const useTaskCoordinator = defineStore("taskCoordinator", () => {
   /** 开启/关闭联动，并持久化 */
   const setEnabled = (value) => {
     enabled.value = Boolean(value);
-    try {
-      localStorage.setItem(COORDINATION_KEY, enabled.value ? "1" : "0");
-    } catch {
-      // localStorage 不可用（隐私模式等）时仅保留内存状态
-    }
+    writeEnabled(enabled.value);
     if (!enabled.value) reset();
   };
 
