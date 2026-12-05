@@ -23,8 +23,15 @@ export const sharedTaskQueue = new ScheduledTaskQueue(async (task, context) => {
 });
 
 /** 页面设置变化后同步队列的单任务超时上限 */
-export const configureSharedTaskQueue = (taskTimeoutMinutes) => {
+export const configureSharedTaskQueue = (
+  taskTimeoutMinutes,
+  queueWaitMinutes = null,
+) => {
   const minutes = Math.max(1, Number(taskTimeoutMinutes) || 60);
   sharedTaskQueue.taskTimeoutMs = minutes * 60 * 1000;
+  // 排队上限默认取单任务超时的两倍：既不至于让任务无限等待，
+  // 也给长任务留出合理排队时间。
+  const waitMinutes = Math.max(1, Number(queueWaitMinutes) || minutes * 2);
+  sharedTaskQueue.maxQueueWaitMs = waitMinutes * 60 * 1000;
   return sharedTaskQueue.taskTimeoutMs;
 };

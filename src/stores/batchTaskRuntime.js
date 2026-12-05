@@ -352,8 +352,9 @@ export const useBatchTaskRuntime = defineStore("batchTaskRuntime", () => {
       tokens.value.some((t) => t.id === id),
     );
     let renewTimer = null; // 执行期握手续期定时器，finally 统一清理
+    const taskResult = { success: true, failures: [], skipped: [] };
     try {
-      if (!available.length) return;
+      if (!available.length) return taskResult;
 
       // 账号占用协调：只对正在推关的账号请求 ACK 握手。
       // 超时与推关侧 HANDOFF_TIMEOUT_MS 共用同一常量，并有进度日志，
@@ -448,6 +449,7 @@ export const useBatchTaskRuntime = defineStore("batchTaskRuntime", () => {
             ],
           ].find(([names, open]) => names.includes(name) && !open);
           if (closedWindow) {
+            taskResult.skipped.push(name);
             addLog({
               time: new Date().toLocaleTimeString(),
               message: `跳过任务: ${name}（不在${closedWindow[2]}开放时间）`,
@@ -460,6 +462,7 @@ export const useBatchTaskRuntime = defineStore("batchTaskRuntime", () => {
             ? taskRegistry[name]
             : undefined;
           if (typeof fn !== "function") {
+            taskResult.failures.push(name);
             addLog({
               time: new Date().toLocaleTimeString(),
               message: `任务函数不存在: ${name}`,
@@ -499,6 +502,7 @@ export const useBatchTaskRuntime = defineStore("batchTaskRuntime", () => {
               type: "success",
             });
           } catch (e) {
+            taskResult.failures.push(name);
             addLog({
               time: new Date().toLocaleTimeString(),
               message: `任务 ${name} 失败: ${e.message}`,
@@ -507,12 +511,17 @@ export const useBatchTaskRuntime = defineStore("batchTaskRuntime", () => {
           }
         }
       }
+      taskResult.success = taskResult.failures.length === 0;
       addLog({
         time: new Date().toLocaleTimeString(),
-        message: `=== 定时任务执行完成: ${task.name} ===`,
-        type: "success",
+        message: taskResult.success
+          ? `=== 定时任务执行完成: ${task.name} ===`
+          : `=== 定时任务部分失败: ${task.name}（${taskResult.failures.join("、")}）===`,
+        type: taskResult.success ? "success" : "error",
       });
     } catch (error) {
+      taskResult.success = false;
+      taskResult.failures.push("*");
       addLog({
         time: new Date().toLocaleTimeString(),
         message: `=== 定时任务执行失败: ${error.message} ===`,
@@ -528,6 +537,7 @@ export const useBatchTaskRuntime = defineStore("batchTaskRuntime", () => {
         tokenStore.releaseConnection(id, "scheduled");
       });
     }
+    return taskResult;
   };
 
   /** 应用启动时调用：装配依赖并注册到全局调度器 */
@@ -585,7 +595,11 @@ export const useBatchTaskRuntime = defineStore("batchTaskRuntime", () => {
     // 让另一个标签页在任务仍在执行时抢跑同一任务。
     const ownsLease = Boolean(options.ownsLease);
     if (!ownsLease && globalScheduler?.isTaskLeasedByOther?.(task.id)) {
-      return { enqueued: false, reason: "任务已在其他标签页执行" };
+      return {
+        enqueued: false,
+        reason: "任务已在其他标签页执行",
+        reasonCode: "leased",
+      };
     }
     const run = async () => {
       // 到点触发时全局调度器已拿到跨标签页租约；执行期持续续期，
@@ -598,7 +612,17 @@ export const useBatchTaskRuntime = defineStore("batchTaskRuntime", () => {
             )
           : null;
       try {
-        return await executeScheduledTask(task);
+        const result = await executeScheduledTask(task);
+        // 有子任务失败时回滚去重标记，让调度器在宽限期内补跑；
+        // 成功则清零失败计数，避免历史失败影响下次执行。
+        if (globalScheduler) {
+          if (result && result.success === false) {
+            globalScheduler.noteTaskFailure(task.id);
+          } else {
+            globalScheduler.clearTaskFailure(task.id);
+          }
+        }
+        return result;
       } finally {
         if (leaseTimer) clearInterval(leaseTimer);
         if (ownsLease) globalScheduler?.releaseTaskLease(task.id);
@@ -611,10 +635,17 @@ export const useBatchTaskRuntime = defineStore("batchTaskRuntime", () => {
       onAbort: () => {
         shouldStop.value = true;
       },
+      // 排队任务被「停止」清空或排队超时丢弃时，run/finally 不会执行，
+      // 必须在这里归还租约和去重标记，否则会悬挂到 TTL 过期。
+      onDrop: () => {
+        if (!ownsLease || !globalScheduler) return;
+        globalScheduler.releaseTaskLease(task.id);
+        globalScheduler.clearExecutionMarker(task.id);
+        globalScheduler.clearTaskFailure(task.id);
+      },
     });
-    if (!result.enqueued && ownsLease) {
-      globalScheduler?.releaseTaskLease(task.id);
-    }
+    // 入队失败时不再由引擎释放租约：调度器会按 reasonCode 区分
+    // 「任务仍在执行/排队」（保持租约）与真正失败（回滚租约）。
     return result;
   };
 

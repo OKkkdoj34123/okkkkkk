@@ -4071,14 +4071,29 @@ const loadScheduledTasks = () => {
   }
 };
 
-// Save scheduled tasks to localStorage
-const saveScheduledTasks = () => {
+// Save scheduled tasks to localStorage.
+// 两个标签页可能同时编辑任务表：整表覆盖会让后保存的一方抹掉另一方新增的任务。
+// 这里按 id 合并——以共享表里的最新值为基础，只覆盖本次改动的任务。
+const saveScheduledTasks = (deletedId = null) => {
   try {
-    const dataToSave = JSON.stringify(scheduledTasks.value);
-
-    localStorage.setItem("scheduledTasks", dataToSave);
-    // Verify save was successful
-    localStorage.getItem("scheduledTasks");
+    const raw = localStorage.getItem("scheduledTasks");
+    let remote = [];
+    try {
+      const parsed = raw ? JSON.parse(raw) : [];
+      remote = Array.isArray(parsed) ? parsed : [];
+    } catch {
+      // 共享表损坏时以内存值为准
+    }
+    const merged = new Map(
+      remote.filter((t) => t && t.id).map((t) => [t.id, t]),
+    );
+    if (deletedId) merged.delete(deletedId);
+    scheduledTasks.value.forEach((task) => {
+      if (task && task.id) merged.set(task.id, task);
+    });
+    const next = [...merged.values()];
+    localStorage.setItem("scheduledTasks", JSON.stringify(next));
+    scheduledTasks.value = next;
   } catch (error) {
     console.error("Failed to save scheduled tasks:", error);
   }
@@ -4231,7 +4246,10 @@ const saveTask = () => {
   }
 
   const taskData = {
-    id: editingTask.value?.id || `task_${Date.now()}`,
+    id:
+      editingTask.value?.id ||
+      globalThis.crypto?.randomUUID?.() ||
+      `task_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
     name: taskForm.name,
     runType: taskForm.runType,
     runTime: formattedRunTime,
@@ -4262,6 +4280,9 @@ const saveTask = () => {
   }
 
   saveScheduledTasks();
+  // 编辑任务（时间/账号/内容）后，旧的分钟去重标记不再代表这次配置，
+  // 清掉它，避免原地修改后同一分钟漏跑。
+  if (!isNew) globalTaskScheduler.clearExecutionMarker(taskData.id);
 
   // Add log entry for task save
   addTaskSaveLog(taskData, isNew, addLog);
@@ -4275,7 +4296,8 @@ const deleteTask = (taskId) => {
   const task = scheduledTasks.value.find((t) => t.id === taskId);
   if (task) {
     scheduledTasks.value = scheduledTasks.value.filter((t) => t.id !== taskId);
-    saveScheduledTasks();
+    // 明确删除：共享表里若仍有该 id（其他标签页刚保存），也要一并移除
+    saveScheduledTasks(taskId);
     addLog({
       time: new Date().toLocaleTimeString(),
       message: `=== 定时任务 ${task.name} 已删除 ===`,
@@ -4616,6 +4638,17 @@ const startCountdown = () => {
 // Initialize scheduled tasks from localStorage
 loadScheduledTasks();
 
+// 跨标签同步任务表：其他标签页新增/删除任务后本页必须跟上，
+// 否则下次保存会用旧列表覆盖掉对方的任务。
+const handleScheduledTasksStorage = (event) => {
+  if (event.key === "scheduledTasks" || event.key === null) {
+    loadScheduledTasks();
+  }
+};
+if (typeof window !== "undefined") {
+  window.addEventListener("storage", handleScheduledTasksStorage);
+}
+
 // Watch for changes to scheduledTasks for debugging
 watch(
   scheduledTasks,
@@ -4699,6 +4732,9 @@ onBeforeUnmount(() => {
 
   // 移除Token刷新等待事件监听
   $emit.off("token:refresh:waiting", handleTokenRefreshWaiting);
+  if (typeof window !== "undefined") {
+    window.removeEventListener("storage", handleScheduledTasksStorage);
+  }
 
   // 调度已全局化：组件卸载时不清空队列、不注销 trigger，
   // 让已入队的定时任务在离开本页后仍可执行（推关页同样生效）。

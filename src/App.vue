@@ -55,15 +55,30 @@ onMounted(() => {
   updateReactiveState();
 
   // 先装配后台执行引擎（注册 trigger），成功后才启动调度器。
-  // 失败时不能启动无 trigger 的调度器（会静默空转），改为上报错误。
-  batchTaskRuntime
-    .bootstrap()
-    .then(() => {
-      globalTaskScheduler.start();
-    })
-    .catch((error) => {
-      console.error("后台定时任务引擎启动失败:", error);
-    });
+  // 失败时不能启动无 trigger 的调度器（会静默空转）；带退避重试，
+  // 避免一次偶发动态导入失败就让本次会话的所有定时任务静默漏做。
+  const bootstrapWithRetry = (attempt = 0) => {
+    batchTaskRuntime
+      .bootstrap()
+      .then(() => {
+        globalTaskScheduler.start();
+      })
+      .catch((error) => {
+        console.error(
+          `后台定时任务引擎启动失败（第 ${attempt + 1} 次）:`,
+          error,
+        );
+        if (attempt < 2) {
+          setTimeout(
+            () => bootstrapWithRetry(attempt + 1),
+            5000 * (attempt + 1),
+          );
+        } else {
+          console.error("后台定时任务引擎启动失败，定时任务不可用，请刷新页面");
+        }
+      });
+  };
+  bootstrapWithRetry();
 });
 
 onUnmounted(() => {

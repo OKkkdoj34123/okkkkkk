@@ -37,6 +37,13 @@ export const useGlobalTaskScheduler = defineStore("globalTaskScheduler", () => {
   // 同时读到「空」而都启动任务。租约在执行期由 batchTaskRuntime 定期续期。
   const TASK_LEASE_PREFIX = "scheduledTaskLease_";
   const TASK_LEASE_TTL_MS = 65 * 60 * 1000;
+  const EXECUTION_KEY_PREFIX = "lastTaskExecution_";
+  const FIRE_AT_PREFIX = "lastTaskFireAt_";
+  const RETRY_PREFIX = "taskRetry_";
+  /** 错过计划时间后的补跑宽限期：1 小时。超过则不再补，避免历史任务集中爆发。 */
+  const CATCH_UP_WINDOW_MS = 60 * 60 * 1000;
+  /** 同一计划时间点最多自动重试次数，防止持续失败时反复入队 */
+  const MAX_RETRY_ATTEMPTS = 3;
   const PREEMPT_PREFIX = "preempt_";
   /** 提前预约记录的兜底寿命：与任务租约一致（65 分钟）。
    *  不能设成 10 分钟，否则长任务执行到一半时预约记录被清理，
@@ -74,11 +81,21 @@ export const useGlobalTaskScheduler = defineStore("globalTaskScheduler", () => {
     return lease;
   };
 
+  let storageWarned = false;
+  const warnStorageUnavailable = () => {
+    if (storageWarned) return;
+    storageWarned = true;
+    const message = "本地存储不可用：跨标签任务保护与补跑已关闭";
+    console.warn(message);
+    log(message, "error");
+  };
   const writeTaskLease = (taskId, lease) => {
     try {
       localStorage.setItem(leaseKey(taskId), JSON.stringify(lease));
     } catch {
-      // localStorage 不可用时退化为单标签页调度
+      // localStorage 不可用时退化为单标签页调度，但必须显式告警，
+      // 不能让用户误以为多标签保护仍然生效。
+      warnStorageUnavailable();
     }
   };
 
@@ -132,6 +149,49 @@ export const useGlobalTaskScheduler = defineStore("globalTaskScheduler", () => {
 
   const log = (message, type = "info") => {
     if (typeof logFn === "function") logFn(message, type);
+  };
+
+  /** 读取/清除分钟级去重标记（供执行器失败回滚与排队丢弃时使用） */
+  const readExecutionMarker = (taskId) => {
+    try {
+      return localStorage.getItem(`${EXECUTION_KEY_PREFIX}${taskId}`);
+    } catch {
+      return null;
+    }
+  };
+  const clearExecutionMarker = (taskId) => {
+    try {
+      localStorage.removeItem(`${EXECUTION_KEY_PREFIX}${taskId}`);
+    } catch {
+      // ignore
+    }
+  };
+
+  /** 失败计数：有限重试，超过上限后停止回滚去重标记 */
+  const clearTaskFailure = (taskId) => {
+    try {
+      localStorage.removeItem(`${RETRY_PREFIX}${taskId}`);
+    } catch {
+      // ignore
+    }
+  };
+  const noteTaskFailure = (taskId) => {
+    try {
+      const attempts =
+        Number(localStorage.getItem(`${RETRY_PREFIX}${taskId}`)) || 0;
+      if (attempts < MAX_RETRY_ATTEMPTS) {
+        localStorage.setItem(`${RETRY_PREFIX}${taskId}`, String(attempts + 1));
+        // 回滚去重标记：cron 下一分钟自然重试，daily 由补跑机制在宽限期内补回
+        clearExecutionMarker(taskId);
+      } else {
+        log(
+          `任务「${taskId}」已连续失败 ${attempts} 次，停止自动重试（可手动执行）`,
+          "error",
+        );
+      }
+    } catch {
+      // ignore
+    }
   };
 
   /** 由 BatchDailyTasks 注册真正的入队执行函数 */
@@ -199,7 +259,7 @@ export const useGlobalTaskScheduler = defineStore("globalTaskScheduler", () => {
    * @param {Date} now 当前时间
    * @returns {boolean} 该任务此刻是否应触发
    */
-  const shouldRunNow = (task, now = new Date()) => {
+  const matchesSchedule = (task, now = new Date()) => {
     if (!task || !task.enabled) return false;
     if (task.runType === "daily") {
       const nowTime = now.toLocaleTimeString("zh-CN", {
@@ -217,6 +277,36 @@ export const useGlobalTaskScheduler = defineStore("globalTaskScheduler", () => {
       }
     }
     return false;
+  };
+
+  const shouldRunNow = (task, now = new Date()) => matchesSchedule(task, now);
+
+  /**
+   * 找过去一个宽限期内最近一个「应该跑但没跑」的计划分钟。
+   * 只补最近一次，避免休眠唤醒后一次性堆积大量任务。
+   * 从未触发过的任务不补跑（新任务不该补历史）。
+   */
+  const findMissedRun = (task, now = new Date()) => {
+    let firedAt = null;
+    try {
+      const raw = localStorage.getItem(`${FIRE_AT_PREFIX}${task.id}`);
+      firedAt = raw ? Number(raw) : null;
+    } catch {
+      // ignore
+    }
+    if (!Number.isFinite(firedAt)) return null;
+
+    const floor = now.getTime() - CATCH_UP_WINDOW_MS;
+    const candidate = new Date(now);
+    candidate.setSeconds(0, 0);
+    candidate.setMinutes(candidate.getMinutes() - 1);
+    while (candidate.getTime() >= floor) {
+      if (candidate.getTime() >= firedAt && matchesSchedule(task, candidate)) {
+        return new Date(candidate);
+      }
+      candidate.setMinutes(candidate.getMinutes() - 1);
+    }
+    return null;
   };
 
   /** 分钟级去重 key（含年月，避免跨月同日同时刻误判为已执行） */
@@ -265,6 +355,26 @@ export const useGlobalTaskScheduler = defineStore("globalTaskScheduler", () => {
         // ignore
       }
     }
+    // 预约记录写在共享 localStorage 上。执行任务的是另一个标签页时，
+    // 本页内存 Map 里没有对应记录，必须扫描共享表按 taskId 清理，
+    // 否则推关方会白等直到 TTL 过期。
+    try {
+      const staleKeys = [];
+      for (let i = 0; i < localStorage.length; i++) {
+        const key = localStorage.key?.(i);
+        if (!key || !key.startsWith(PREEMPT_PREFIX)) continue;
+        let record = null;
+        try {
+          record = JSON.parse(localStorage.getItem(key));
+        } catch {
+          // ignore
+        }
+        if (record?.taskId === taskId) staleKeys.push(key);
+      }
+      staleKeys.forEach((key) => localStorage.removeItem(key));
+    } catch {
+      // ignore
+    }
   };
 
   /** 一次检查：处理提前预约 + 到点触发 */
@@ -301,11 +411,23 @@ export const useGlobalTaskScheduler = defineStore("globalTaskScheduler", () => {
         }
       }
 
-      // 到点触发
+      // 到点触发；若当前分钟不匹配，检查宽限期内是否有错过的计划点需要补跑
       if (typeof triggerFn !== "function") continue;
-      if (!shouldRunNow(task, now)) continue;
-      const key = executionKey(task, now);
-      const last = localStorage.getItem(`lastTaskExecution_${task.id}`);
+      let key = matchesSchedule(task, now) ? executionKey(task, now) : null;
+      let isCatchUp = false;
+      let fireAt = null;
+      const missed = key ? null : findMissedRun(task, now);
+      if (missed) {
+        key = executionKey(task, missed);
+        fireAt = missed;
+        isCatchUp = true;
+      }
+      if (!key) continue;
+      if (!fireAt) {
+        fireAt = new Date(now);
+        fireAt.setSeconds(0, 0);
+      }
+      const last = readExecutionMarker(task.id);
       if (last === key) continue;
 
       // 跨标签页租约：先确认没有别的标签页正在跑同一任务
@@ -316,19 +438,33 @@ export const useGlobalTaskScheduler = defineStore("globalTaskScheduler", () => {
       }
 
       // 先写去重标记，再触发，避免同一分钟内重复执行
-      localStorage.setItem(`lastTaskExecution_${task.id}`, key);
+      localStorage.setItem(`${EXECUTION_KEY_PREFIX}${task.id}`, key);
       try {
-        const result = await triggerFn(task, { ownsLease: true });
-        // 入队失败（例如任务已在队列中）时立即归还租约；
-        // 成功入队则由 batchTaskRuntime 在执行结束后释放。
+        // 记录计划时间点（分钟起始），供错过后的补跑判断使用。
+        localStorage.setItem(
+          `${FIRE_AT_PREFIX}${task.id}`,
+          String(fireAt.getTime()),
+        );
+        if (isCatchUp) {
+          log(`补跑任务「${task.name}」错过的计划时间`, "warning");
+        }
+        const result = await triggerFn(task, {
+          ownsLease: true,
+          isCatchUp,
+        });
         if (result && result.enqueued === false) {
-          releaseTaskLease(task.id);
-          // 没有真正入队就别占住本分钟的去重标记，否则下一轮检查会漏跑
-          localStorage.removeItem(`lastTaskExecution_${task.id}`);
+          // 「正在执行中 / 已在队列中」说明任务仍活着，租约与去重标记
+          // 由现有执行者持有，绝不能在这里回滚（否则另一标签页会抢跑）。
+          const inFlight =
+            result.reasonCode === "running" || result.reasonCode === "queued";
+          if (!inFlight) {
+            releaseTaskLease(task.id);
+            clearExecutionMarker(task.id);
+          }
         }
       } catch (e) {
         releaseTaskLease(task.id);
-        localStorage.removeItem(`lastTaskExecution_${task.id}`);
+        clearExecutionMarker(task.id);
         log(
           `全局调度触发任务「${task.name}」失败: ${e?.message || e}`,
           "error",
@@ -373,9 +509,13 @@ export const useGlobalTaskScheduler = defineStore("globalTaskScheduler", () => {
     releaseTaskLease,
     isTaskLeasedByOther,
     clearPreemptRecords,
+    clearExecutionMarker,
+    noteTaskFailure,
+    clearTaskFailure,
     shouldRunNow,
     secondsUntilNextRun,
     shouldPreempt,
+    findMissedRun,
     executionKey,
     tick,
     start,

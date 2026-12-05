@@ -25,6 +25,13 @@ export class ScheduledTaskQueue {
       Number.isFinite(options.taskTimeoutMs) && options.taskTimeoutMs > 0
         ? options.taskTimeoutMs
         : DEFAULT_TASK_TIMEOUT_MS;
+    // 排队等待上限：防止前一个任务卡死时，后续任务无限期等待。
+    this.maxQueueWaitMs =
+      Number.isFinite(options.maxQueueWaitMs) && options.maxQueueWaitMs > 0
+        ? options.maxQueueWaitMs
+        : 2 * 60 * 60 * 1000;
+    /** @type {WeakMap<object, number>} 入队时间，仅用于排队超时判断 */
+    this.enqueuedAt = new WeakMap();
     this.queue = [];
     this.running = false;
     this.currentTask = null;
@@ -70,16 +77,30 @@ export class ScheduledTaskQueue {
    */
   enqueue(task) {
     if (!task || task.id === undefined || task.id === null) {
-      return { enqueued: false, reason: "任务缺少 id" };
+      return { enqueued: false, reason: "任务缺少 id", reasonCode: "invalid" };
     }
     if (this.currentTask && this.currentTask.id === task.id) {
-      return { enqueued: false, reason: "任务正在执行中" };
+      // 同 id 任务仍在执行：它不是"没跑成"，而是由现有执行者持有租约/去重标记。
+      // 调用方不能据此释放租约或回滚去重标记，否则其他标签页会抢跑。
+      return {
+        enqueued: false,
+        reason: "任务正在执行中",
+        reasonCode: "running",
+      };
     }
     if (this.queue.some((t) => t.id === task.id)) {
-      return { enqueued: false, reason: "任务已在队列中等待" };
+      // 同 id 任务已在队列中等待：同样由现有入队任务负责后续清理。
+      return {
+        enqueued: false,
+        reason: "任务已在队列中等待",
+        reasonCode: "queued",
+      };
     }
 
     this.queue.push(task);
+    if (typeof task === "object" && task !== null) {
+      this.enqueuedAt.set(task, Date.now());
+    }
     this._notify("enqueued", { task, position: this.queue.length });
     // 用微任务触发，保证调用方能先拿到入队结果
     Promise.resolve().then(() => this._drain());
@@ -93,6 +114,26 @@ export class ScheduledTaskQueue {
     try {
       while (this.queue.length > 0) {
         const task = this.queue.shift();
+        // 排队超时：任务还没开始就已过期，直接丢弃并通知清理，
+        // 不能让它占用执行槽位（也不执行 run/finally）。
+        const queuedAt = this.enqueuedAt.get(task);
+        if (
+          Number.isFinite(queuedAt) &&
+          Date.now() - queuedAt > this.maxQueueWaitMs
+        ) {
+          try {
+            if (typeof task.onDrop === "function") task.onDrop();
+          } catch {
+            // 清理回调异常不影响队列继续
+          }
+          this._notify("failed", {
+            task,
+            error: new Error(`排队等待超时（${this.maxQueueWaitMs}ms）`),
+            reason: "queue-timeout",
+            remaining: this.queue.length,
+          });
+          continue;
+        }
         this.currentTask = task;
         this.currentTimedOut = false;
         this._notify("start", { task, remaining: this.queue.length });
@@ -170,10 +211,23 @@ export class ScheduledTaskQueue {
    * 清空尚未开始的任务（正在执行的无法中断，由 shouldStop 机制停止）
    */
   clear() {
-    const removed = this.queue.length;
-    this.queue = [];
-    if (removed > 0) this._notify("cleared", { removed });
-    return removed;
+    const removedTasks = this.queue.splice(0);
+    if (removedTasks.length > 0) {
+      // 被清掉的任务永远不会执行 run/finally，必须显式通知持有方
+      // 释放跨标签租约与去重标记，否则会悬挂到 TTL 过期。
+      removedTasks.forEach((task) => {
+        try {
+          if (typeof task.onDrop === "function") task.onDrop();
+        } catch {
+          // 清理回调异常不影响其他任务
+        }
+      });
+      this._notify("cleared", {
+        removed: removedTasks.length,
+        tasks: removedTasks,
+      });
+    }
+    return removedTasks.length;
   }
 
   /** 是否包含某个任务（队列中或正在执行） */
