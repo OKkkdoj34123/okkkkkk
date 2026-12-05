@@ -1,0 +1,440 @@
+.pushing-levels-page {
+  height: 100%;
+  min-height: 0;
+  padding: 16px;
+  background: #f6f8fb;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.pl-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.pl-header h2 {
+  margin: 0;
+  color: #1f2937;
+  font-size: 22px;
+  font-weight: 700;
+}
+
+.pl-header p {
+  margin: 2px 0 0;
+  color: #667085;
+  font-size: 13px;
+}
+
+.pl-header-actions,
+.account-toolbar,
+.log-header,
+.log-actions,
+.control-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.retry-input {
+  width: 110px;
+}
+
+.retry-label {
+  color: #667085;
+  font-size: 13px;
+}
+
+.account-card-top,
+.control-card,
+.log-card,
+.running-card {
+  border-radius: 8px;
+}
+
+.account-card-top :deep(.n-card__content) {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 14px;
+}
+
+.search-input {
+  width: 180px;
+}
+
+.group-list-inline {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.group-chip {
+  border: 1px solid;
+  border-radius: 999px;
+  padding: 2px 8px;
+  background: #fff;
+  font-size: 11px;
+  cursor: pointer;
+  line-height: 1.4;
+}
+
+.token-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+
+@media (max-width: 1100px) {
+  .token-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 760px) {
+  .token-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 480px) {
+  .token-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.token-cell {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border-radius: 6px;
+  border: 1px solid #e4e7ec;
+  background: #fff;
+  font-size: 12px;
+  line-height: 1.4;
+  transition:
+    border-color 0.2s,
+    background 0.2s;
+  cursor: pointer;
+  min-height: 0;
+}
+
+.token-cell:hover {
+  border-color: #98a2b3;
+}
+
+.token-cell.selected {
+  background: #eef2ff;
+  border-color: #c7d2fe;
+}
+
+.token-server {
+  color: #667085;
+  font-weight: 500;
+  max-width: 140px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.token-sep {
+  color: #98a2b3;
+}
+
+.token-name {
+  color: #101828;
+  font-weight: 600;
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.status-dot {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: #d0d5dd;
+  display: inline-block;
+  flex-shrink: 0;
+  border: 1px solid rgba(0, 0, 0, 0.05);
+  transition: background 0.2s;
+}
+
+.status-dot.small {
+  width: 10px;
+  height: 10px;
+}
+
+.status-gray {
+  background: #d0d5dd;
+}
+
+.status-green {
+  background: #12b76a;
+}
+
+.status-red {
+  background: #f04438;
+}
+
+.status-blue {
+  background: #2e90fa;
+  box-shadow: 0 0 0 3px rgba(46, 144, 250, 0.2);
+  animation: pulse 1.2s ease-in-out infinite;
+}
+
+@keyframes pulse {
+  0%,
+  100% {
+    box-shadow: 0 0 0 3px rgba(46, 144, 250, 0.2);
+  }
+  50% {
+    box-shadow: 0 0 0 6px rgba(46, 144, 250, 0.05);
+  }
+}
+
+.control-row {
+  align-items: flex-end;
+}
+
+.torch-field {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  color: #344054;
+  font-size: 11px;
+}
+
+.torch-label {
+  color: #667085;
+}
+
+.torch-select,
+.torch-input {
+  width: 120px;
+}
+
+.control-spacer {
+  flex: 1;
+}
+
+.status-text {
+  font-size: 13px;
+  color: #666;
+  white-space: nowrap;
+}
+
+.running-section {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: 10px;
+}
+
+.running-card {
+  min-height: 160px;
+  border: 1px solid #e4e7ec;
+}
+
+.running-card.active {
+  border-color: #12b76a;
+}
+
+.running-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  align-items: center;
+  margin-bottom: 6px;
+}
+
+.card-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.card-title strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 140px;
+}
+
+.level-line,
+.waiting-line,
+.countdown-text,
+.card-actions {
+  color: #667085;
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.level-line {
+  color: #344054;
+}
+
+.torch-line {
+  color: #b54708;
+  font-weight: 500;
+}
+
+.running-body {
+  margin-top: 8px;
+}
+
+.countdown-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.countdown-text {
+  color: #1d2939;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.inline-progress {
+  flex: 1;
+  min-width: 0;
+}
+
+.card-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.err-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 160px;
+}
+
+.log-card {
+  min-height: 320px;
+}
+
+.log-filter {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+  flex-wrap: wrap;
+}
+
+.log-filter-label {
+  color: #667085;
+  font-size: 12px;
+  flex-shrink: 0;
+}
+
+.log-filter-select {
+  width: 200px;
+}
+
+.log-filter-count {
+  color: #98a2b3;
+  font-size: 11px;
+}
+
+.log-container {
+  height: 300px;
+  overflow-y: auto;
+  padding: 2px;
+  font-family: Consolas, "Courier New", monospace;
+  font-size: 12px;
+}
+
+.log-item {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 3px 6px;
+  border-radius: 4px;
+  color: #344054;
+}
+
+.log-time {
+  flex: 0 0 74px;
+}
+
+.log-msg {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.log-source {
+  display: inline-block;
+  flex: 0 0 auto;
+  padding: 0 4px;
+  border-radius: 3px;
+  font-size: 11px;
+  font-weight: 600;
+}
+.source-push {
+  background: #e8f3ff;
+  color: #1677ff;
+}
+.source-batch {
+  background: #eaf7ee;
+  color: #18a058;
+}
+.source-runtime {
+  background: #fff3e0;
+  color: #d97706;
+}
+
+.log-source-switch {
+  margin-right: 4px;
+}
+
+.log-item.success {
+  color: #047857;
+}
+
+.log-item.warning {
+  color: #b54708;
+}
+
+.log-item.error {
+  background: #fff1f3;
+  color: #b42318;
+}
+
+.log-name,
+.log-msg {
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 640px) {
+  .pushing-levels-page {
+    padding: 10px;
+  }
+
+  .pl-header {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .log-item {
+    grid-template-columns: 64px minmax(80px, 110px) minmax(0, 1fr);
+  }
+
+  .torch-select,
+  .torch-input,
+  .log-filter-select {
+    width: 100px;
+  }
+}

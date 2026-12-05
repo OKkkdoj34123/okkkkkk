@@ -709,7 +709,9 @@ const syncLegionResearch = async (tokenId, targetResearch) => {
         advanced: false,
         type,
       });
-    } catch (err) {}
+    } catch (err) {
+      console.debug("Unlimitedlineup: 已忽略的异常", err);
+    }
     await delay(COMMAND_DELAY);
   }
 
@@ -733,7 +735,9 @@ const syncLegionResearch = async (tokenId, targetResearch) => {
                 researchId: techId,
               },
             );
-          } catch (err) {}
+          } catch (err) {
+            console.debug("Unlimitedlineup: 已忽略的异常", err);
+          }
           await delay(COMMAND_DELAY);
         } else {
           for (let i = 0; i < targetLevel; i++) {
@@ -746,7 +750,9 @@ const syncLegionResearch = async (tokenId, targetResearch) => {
                   researchId: techId,
                 },
               );
-            } catch (err) {}
+            } catch (err) {
+              console.debug("Unlimitedlineup: 已忽略的异常", err);
+            }
             await delay(COMMAND_DELAY);
           }
         }
@@ -1577,7 +1583,9 @@ const applyHeroLevel = async (
         await tokenStore.sendMessageWithPromise(tokenId, "hero_gobackbattle", {
           slot,
         });
-      } catch (err) {}
+      } catch (err) {
+        console.debug("Unlimitedlineup: 已忽略的异常", err);
+      }
       await delay(COMMAND_DELAY);
     }
 
@@ -1599,7 +1607,9 @@ const applyHeroLevel = async (
       } else {
         actualCurrentOrder = 0;
       }
-    } catch (err) {}
+    } catch (err) {
+      console.debug("Unlimitedlineup: 已忽略的异常", err);
+    }
     await delay(COMMAND_DELAY);
 
     if (slot >= 0) {
@@ -1608,7 +1618,9 @@ const applyHeroLevel = async (
           heroId,
           slot,
         });
-      } catch (err) {}
+      } catch (err) {
+        console.debug("Unlimitedlineup: 已忽略的异常", err);
+      }
       await delay(COMMAND_DELAY);
     }
   }
@@ -1628,7 +1640,9 @@ const applyHeroLevel = async (
       } else {
         actualCurrentOrder = expectedOrder;
       }
-    } catch (err) {}
+    } catch (err) {
+      console.debug("Unlimitedlineup: 已忽略的异常", err);
+    }
     await delay(COMMAND_DELAY);
   }
 
@@ -1662,7 +1676,9 @@ const applyHeroLevel = async (
         },
       );
       actualCurrentLevel += upgradeNum;
-    } catch (err) {}
+    } catch (err) {
+      console.debug("Unlimitedlineup: 已忽略的异常", err);
+    }
     await delay(COMMAND_DELAY);
 
     if (nextOrderLevel && actualCurrentLevel >= nextOrderLevel) {
@@ -1679,7 +1695,9 @@ const applyHeroLevel = async (
         } else {
           actualCurrentOrder++;
         }
-      } catch (err) {}
+      } catch (err) {
+        console.debug("Unlimitedlineup: 已忽略的异常", err);
+      }
       await delay(COMMAND_DELAY);
     }
   }
@@ -1806,7 +1824,9 @@ const applyLineup = async (lineup) => {
                 slot: emptySlot + 1,
               },
             );
-          } catch (err) {}
+          } catch (err) {
+            console.debug("Unlimitedlineup: 已忽略的异常", err);
+          }
           await delay(COMMAND_DELAY);
         }
 
@@ -1815,7 +1835,9 @@ const applyLineup = async (lineup) => {
             heroId: currentHolderId,
             targetHeroId: targetHero.heroId,
           });
-        } catch (err) {}
+        } catch (err) {
+          console.debug("Unlimitedlineup: 已忽略的异常", err);
+        }
         await delay(COMMAND_DELAY);
       }
     }
@@ -1843,7 +1865,9 @@ const applyLineup = async (lineup) => {
               slot: hero.position,
             },
           );
-        } catch (err) {}
+        } catch (err) {
+          console.debug("Unlimitedlineup: 已忽略的异常", err);
+        }
         await delay(COMMAND_DELAY);
       }
     }
@@ -1867,7 +1891,9 @@ const applyLineup = async (lineup) => {
               slot: targetHero.position,
             },
           );
-        } catch (err) {}
+        } catch (err) {
+          console.debug("Unlimitedlineup: 已忽略的异常", err);
+        }
         await delay(COMMAND_DELAY);
       } else if (currentHero.position !== targetHero.position) {
         try {
@@ -1888,9 +1914,13 @@ const applyLineup = async (lineup) => {
                 slot: targetHero.position,
               },
             );
-          } catch (err) {}
+          } catch (err) {
+            console.debug("Unlimitedlineup: 已忽略的异常", err);
+          }
           await delay(COMMAND_DELAY);
-        } catch (err) {}
+        } catch (err) {
+          console.debug("Unlimitedlineup: 已忽略的异常", err);
+        }
         await delay(COMMAND_DELAY);
       }
     }
@@ -1991,7 +2021,9 @@ const applyLineup = async (lineup) => {
                 heroId: currentHolderId,
               },
             );
-          } catch (err) {}
+          } catch (err) {
+            console.debug("Unlimitedlineup: 已忽略的异常", err);
+          }
           await delay(COMMAND_DELAY);
         }
 
@@ -2002,7 +2034,9 @@ const applyLineup = async (lineup) => {
             pearlId,
           });
           fishApplied++;
-        } catch (err) {}
+        } catch (err) {
+          console.debug("Unlimitedlineup: 已忽略的异常", err);
+        }
         await delay(COMMAND_DELAY);
       }
 
@@ -2039,7 +2073,9 @@ const applyLineup = async (lineup) => {
               );
               skillApplied++;
               processedPearlIds.add(pearlId);
-            } catch (err) {}
+            } catch (err) {
+              console.debug("Unlimitedlineup: 已忽略的异常", err);
+            }
             await delay(COMMAND_DELAY);
           }
           continue;
@@ -2068,7 +2104,9 @@ const applyLineup = async (lineup) => {
             skillApplied += 2;
             processedPearlIds.add(pearlId);
             processedPearlIds.add(Number(holderPearlId));
-          } catch (err) {}
+          } catch (err) {
+            console.debug("Unlimitedlineup: 已忽略的异常", err);
+          }
           await delay(COMMAND_DELAY);
         } else {
           try {
@@ -2082,7 +2120,9 @@ const applyLineup = async (lineup) => {
             );
             skillApplied++;
             processedPearlIds.add(pearlId);
-          } catch (err) {}
+          } catch (err) {
+            console.debug("Unlimitedlineup: 已忽略的异常", err);
+          }
           await delay(COMMAND_DELAY);
         }
       }
@@ -2134,7 +2174,9 @@ const applyLineup = async (lineup) => {
           message.success(
             `玩具已切换为: ${weapon[lineup.weaponId] || lineup.weaponId}`,
           );
-        } catch (err) {}
+        } catch (err) {
+          console.debug("Unlimitedlineup: 已忽略的异常", err);
+        }
         await delay(COMMAND_DELAY);
       }
     }

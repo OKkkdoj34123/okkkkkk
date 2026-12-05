@@ -663,7 +663,9 @@ onMounted(async () => {
         tokenStore.selectedToken.id,
         "role_getroleinfo",
       );
-    } catch {}
+    } catch (error) {
+      console.debug("IdentityCard: 已忽略的异常", error);
+    }
   }
 });
 

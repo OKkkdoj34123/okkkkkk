@@ -184,14 +184,21 @@ export const useBatchTaskRuntime = defineStore("batchTaskRuntime", () => {
     }
   };
 
+  const handleSettingsStorage = (event) => {
+    if (event.key === "batchSettings" || event.key === null) {
+      syncBatchSettingsFromStorage();
+    }
+  };
   const bindSettingsListener = () => {
     if (settingsListenerBound || typeof window === "undefined") return;
     settingsListenerBound = true;
-    window.addEventListener("storage", (event) => {
-      if (event.key === "batchSettings" || event.key === null) {
-        syncBatchSettingsFromStorage();
-      }
-    });
+    window.addEventListener("storage", handleSettingsStorage);
+  };
+  const dispose = () => {
+    if (settingsListenerBound && typeof window !== "undefined") {
+      window.removeEventListener("storage", handleSettingsStorage);
+    }
+    settingsListenerBound = false;
   };
 
   const buildDeps = () => ({
@@ -657,6 +664,7 @@ export const useBatchTaskRuntime = defineStore("batchTaskRuntime", () => {
     executeScheduledTask,
     enqueueScheduledTask,
     syncBatchSettings,
+    dispose,
     taskQueue: sharedTaskQueue,
   };
 });

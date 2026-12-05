@@ -89,89 +89,105 @@ export function createConnectionManager({ tokenStore, batchSettings, addLog }) {
 
     const status = tokenStore.getWebSocketStatus(tokenId);
     let connected = status === "connected";
+    let ownsSlot = false;
 
-    if (!connected) {
-      // 等待连接槽位，限制并发连接数。
-      // 拿到槽位后立即通知调用方「本账号持有槽位」，由对方在结束时释放；
-      // 不能用 before/after 差值推断（等待期间他人释放会导致误判、槽位泄漏）。
-      await waitForConnectionSlot(60000, shouldStop);
-      if (typeof onSlotChange === "function") onSlotChange(true);
+    try {
+      if (!connected) {
+        // 等待连接槽位，限制并发连接数。
+        // 拿到槽位后立即通知调用方「本账号持有槽位」，由对方在结束时释放；
+        // 不能用 before/after 差值推断（等待期间他人释放会导致误判、槽位泄漏）。
+        await waitForConnectionSlot(60000, shouldStop);
+        ownsSlot = true;
+        if (typeof onSlotChange === "function") onSlotChange(true);
 
-      // 首次连接 + 最多 maxRetries 次重连，每次退避递增（1x/2x/3x），
-      // 避免「只重连一次就放弃」以及瞬时抖动导致的误失败。
-      let attempt = 0;
-      while (!connected && attempt <= maxRetries) {
-        if (attempt > 0) {
-          const delay = batchSettings.reconnectDelay * attempt;
-          addLog({
-            time: new Date().toLocaleTimeString(),
-            message: `连接超时，${attempt}/${maxRetries} 次重连，等待 ${delay}ms...`,
-            type: "warning",
-          });
-          tokenStore.closeWebSocketConnection(tokenId);
-          await new Promise((r) => setTimeout(r, delay));
-          addLog({
-            time: new Date().toLocaleTimeString(),
-            message: `正在重连 (${attempt}/${maxRetries})...`,
-            type: "info",
-          });
-        } else {
-          addLog({
-            time: new Date().toLocaleTimeString(),
-            message: `正在连接... (队列: ${connectionQueue.active}/${batchSettings.maxActive})`,
-            type: "info",
-          });
+        // 首次连接 + 最多 maxRetries 次重连，每次退避递增（1x/2x/3x），
+        // 避免「只重连一次就放弃」以及瞬时抖动导致的误失败。
+        let attempt = 0;
+        while (!connected && attempt <= maxRetries) {
+          if (attempt > 0) {
+            const delay = batchSettings.reconnectDelay * attempt;
+            addLog({
+              time: new Date().toLocaleTimeString(),
+              message: `连接超时，${attempt}/${maxRetries} 次重连，等待 ${delay}ms...`,
+              type: "warning",
+            });
+            tokenStore.closeWebSocketConnection(tokenId);
+            await new Promise((r) => setTimeout(r, delay));
+            addLog({
+              time: new Date().toLocaleTimeString(),
+              message: `正在重连 (${attempt}/${maxRetries})...`,
+              type: "info",
+            });
+          } else {
+            addLog({
+              time: new Date().toLocaleTimeString(),
+              message: `正在连接... (队列: ${connectionQueue.active}/${batchSettings.maxActive})`,
+              type: "info",
+            });
+          }
+
+          // 账号可能在重连等待期间被删除；必须再次判空，否则会抛 TypeError
+          // 并跳过槽位释放，造成 connectionQueue.active 只增不减。
+          const currentToken = tokens.find((t) => t.id === tokenId);
+          if (!currentToken) {
+            throw new Error(`Token not found during retry: ${tokenId}`);
+          }
+          tokenStore.createWebSocketConnection(
+            tokenId,
+            currentToken.token,
+            currentToken.wsUrl,
+          );
+          connected = await waitForConnection(tokenId);
+          attempt++;
         }
 
-        const currentToken = tokens.find((t) => t.id === tokenId);
-        tokenStore.createWebSocketConnection(
+        if (!connected) {
+          throw new Error(`连接失败 (重试 ${maxRetries} 次仍超时)`);
+        }
+      }
+
+      // 连接成功，槽位保持占用，直到任务完成后手动释放
+      // Initialize Game Data (Critical for Battle Version and Session)
+      try {
+        // Fetch Role Info first (Standard flow)
+        await tokenStore.sendMessageWithPromise(
           tokenId,
-          currentToken.token,
-          currentToken.wsUrl,
+          "role_getroleinfo",
+          {},
+          5000,
         );
-        connected = await waitForConnection(tokenId);
-        attempt++;
+
+        // Fetch Battle Version
+        const res = await tokenStore.sendMessageWithPromise(
+          tokenId,
+          "fight_startlevel",
+          {},
+          5000,
+        );
+        if (res?.battleData?.version) {
+          tokenStore.setBattleVersion(res.battleData.version);
+        }
+      } catch (e) {
+        addLog({
+          time: new Date().toLocaleTimeString(),
+          message: `初始化数据失败: ${e.message}`,
+          type: "warning",
+        });
       }
 
-      if (!connected) {
-        // 连接失败，释放槽位并通知调用方不再持有
-        releaseConnectionSlot();
-        if (typeof onSlotChange === "function") onSlotChange(false);
-        throw new Error(`连接失败 (重试 ${maxRetries} 次仍超时)`);
+      return true;
+    } catch (error) {
+      // 任何异常路径都归还槽位，避免后续账号无限等待
+      if (ownsSlot) {
+        try {
+          tokenStore.closeWebSocketConnection(tokenId);
+        } finally {
+          releaseConnectionSlot();
+          if (typeof onSlotChange === "function") onSlotChange(false);
+        }
       }
+      throw error;
     }
-
-    // 连接成功，槽位保持占用，直到任务完成后手动释放
-
-    // Initialize Game Data (Critical for Battle Version and Session)
-    try {
-      // Fetch Role Info first (Standard flow)
-      await tokenStore.sendMessageWithPromise(
-        tokenId,
-        "role_getroleinfo",
-        {},
-        5000,
-      );
-
-      // Fetch Battle Version
-      const res = await tokenStore.sendMessageWithPromise(
-        tokenId,
-        "fight_startlevel",
-        {},
-        5000,
-      );
-      if (res?.battleData?.version) {
-        tokenStore.setBattleVersion(res.battleData.version);
-      }
-    } catch (e) {
-      addLog({
-        time: new Date().toLocaleTimeString(),
-        message: `初始化数据失败: ${e.message}`,
-        type: "warning",
-      });
-    }
-
-    return true;
   };
 
   /**

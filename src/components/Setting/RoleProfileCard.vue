@@ -281,7 +281,9 @@ const loadRoleData = async () => {
     // 优先请求角色信息
     try {
       await tokenStore.sendMessage(tokenId, "role_getroleinfo");
-    } catch (error) {}
+    } catch (error) {
+      console.debug("RoleProfileCard: 已忽略的异常", error);
+    }
   }
 };
 

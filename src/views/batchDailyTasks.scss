@@ -1,0 +1,450 @@
+.batch-daily-tasks {
+  padding: 20px;
+  /* 顶部导航是 sticky 且占据 64px 文档高度，写死 100vh 会让内容多出一屏，
+     底部日志被父级 overflow:hidden 裁掉。这里扣掉导航高度。 */
+  height: calc(100vh - 64px);
+  box-sizing: border-box;
+  overflow: hidden;
+}
+
+.main-layout {
+  display: flex;
+  gap: 20px;
+  height: 100%;
+  overflow: hidden;
+}
+
+.left-column {
+  flex: 1;
+  overflow-y: auto;
+  min-width: 0;
+  padding-right: 8px;
+}
+
+.right-column {
+  width: 400px;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  /* 跟随左栏高度，而不是写死 700px：矮屏幕上固定高度会超出父容器并被裁切，
+     且父级 overflow:hidden 导致底部日志永远看不到。 */
+  height: 100%;
+  min-height: 0;
+  max-height: 100%;
+}
+
+.page-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 20px;
+}
+
+.token-item {
+  display: flex;
+  align-items: center;
+}
+
+.log-card {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+
+.custom-card-header {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+/* 第一行：来源切换按钮独占一行 */
+.log-source-row {
+  display: flex;
+  align-items: center;
+  width: 100%;
+}
+
+/* 第二行：标题与操作控件分列两端，控件横排不被挤成竖排 */
+.log-title-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+}
+
+.card-title {
+  font-size: 16px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  flex: 0 0 auto;
+}
+
+.log-header-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  justify-content: flex-end;
+  flex-wrap: nowrap;
+  flex: 0 0 auto;
+}
+
+/* 防止复选框文字在空间不足时被挤成竖排 */
+.log-header-controls :deep(.n-checkbox) {
+  white-space: nowrap;
+}
+
+/* Cron Parser Styles */
+.cron-parser {
+  margin-top: 12px;
+  padding: 12px;
+  background-color: var(--bg-tertiary);
+  border-radius: 8px;
+}
+
+.cron-validation {
+  margin-bottom: 12px;
+  padding: 8px;
+  border-radius: 4px;
+}
+
+.cron-validation.success {
+  background-color: rgba(24, 160, 88, 0.12);
+}
+
+.cron-validation.error {
+  background-color: rgba(235, 87, 87, 0.12);
+}
+
+.cron-next-runs h4 {
+  margin: 0 0 8px 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.cron-next-runs ul {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+
+.cron-next-runs li {
+  padding: 6px 0;
+  font-size: 13px;
+  color: var(--text-secondary);
+  border-bottom: 1px solid var(--border-color);
+}
+
+.cron-next-runs li:last-child {
+  border-bottom: none;
+}
+
+.log-card :deep(.n-card__content) {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.log-container {
+  flex: 1;
+  overflow-y: auto;
+  background: #f5f5f5;
+  padding: 10px;
+  border-radius: 4px;
+  margin-top: 10px;
+  font-family: monospace;
+  /* flex 子项默认 min-height:auto，会撑开右栏导致整体溢出；
+     桌面端交给父容器限高，窄屏媒体查询里会重新给定 300px。 */
+  min-height: 0;
+}
+
+.log-item {
+  margin-bottom: 4px;
+  font-size: 12px;
+}
+
+.log-item.error {
+  color: #d03050;
+}
+
+.log-item.success {
+  color: #18a058;
+}
+
+.log-item.warning {
+  color: #f0a020;
+}
+
+.log-item.info {
+  color: #333;
+}
+
+.log-source {
+  display: inline-block;
+  margin: 0 6px;
+  padding: 0 4px;
+  border-radius: 3px;
+  font-size: 11px;
+  font-weight: 600;
+}
+.source-push {
+  background: #e8f3ff;
+  color: #1677ff;
+}
+.source-batch {
+  background: #eaf7ee;
+  color: #18a058;
+}
+.source-runtime {
+  background: #fff3e0;
+  color: #d97706;
+}
+
+.log-name {
+  margin-right: 6px;
+  opacity: 0.85;
+}
+
+.log-source-switch {
+  margin-right: 8px;
+}
+
+.time {
+  color: #999;
+  margin-right: 8px;
+}
+
+.token-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-right: 8px;
+}
+
+/* Settings Modal Styles */
+.settings-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.setting-item {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.setting-label {
+  font-size: 14px;
+  color: #666;
+}
+
+.setting-switches {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.switch-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 8px 0;
+  border-bottom: 1px solid #eee;
+}
+
+.switch-row:last-child {
+  border-bottom: none;
+}
+
+.switch-label {
+  font-size: 14px;
+  color: #666;
+}
+
+.weird-tower-count-input {
+  width: 86px;
+  flex-shrink: 0;
+}
+
+.weird-tower-count-unit {
+  display: inline-flex;
+  align-items: center;
+  height: 28px;
+  color: #666;
+  font-size: 14px;
+}
+
+/* Responsive Design */
+@media (max-width: 1200px) {
+  .right-column {
+    width: 380px;
+  }
+}
+
+@media (max-width: 992px) {
+  .batch-daily-tasks {
+    height: auto;
+    overflow: visible;
+  }
+
+  .main-layout {
+    flex-direction: column;
+    height: auto;
+    overflow: visible;
+  }
+
+  .left-column {
+    overflow-y: visible;
+    padding-right: 0;
+  }
+
+  .right-column {
+    width: 100%;
+    height: auto;
+    flex-shrink: 0;
+  }
+
+  .log-container {
+    height: 300px;
+    min-height: 300px;
+  }
+}
+
+@media (max-width: 768px) {
+  .batch-daily-tasks {
+    padding: 12px;
+    /* 992px 断点已改为页面自然滚动；这里若再改回 100vh + 内部滚动，
+       就会出现外层和日志区双重滚动条，手机上很难滑到内容底部。 */
+    height: auto;
+    min-height: calc(100vh - 56px);
+    overflow: visible;
+  }
+
+  .main-layout {
+    height: auto;
+    overflow: visible;
+    flex-direction: column;
+  }
+
+  .left-column {
+    overflow: visible;
+    padding-right: 0;
+    flex: none;
+    height: auto;
+  }
+
+  .right-column {
+    height: auto;
+    width: 100%;
+    flex: none;
+  }
+
+  .page-header {
+    flex-direction: column;
+    gap: 12px;
+    align-items: stretch;
+  }
+
+  .page-header .actions {
+    display: flex;
+    gap: 8px;
+  }
+
+  .log-card {
+    height: auto !important;
+  }
+
+  .log-card :deep(.n-card__content) {
+    flex: none !important;
+    overflow: visible !important;
+    display: block !important;
+  }
+
+  .log-container {
+    height: 300px;
+    min-height: 300px;
+    flex: none !important;
+  }
+
+  .log-title-row {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 6px;
+  }
+
+  .log-header-controls {
+    flex-wrap: wrap;
+    justify-content: flex-start;
+    gap: 8px;
+  }
+
+  /* 批量功法残卷赠送样式 */
+  .recipient-info:hover {
+    transform: translateY(-2px);
+    box-shadow: 0 6px 16px rgba(0, 0, 0, 0.12);
+  }
+
+  /* 头像悬停效果 */
+  .avatar-container:hover {
+    transform: scale(1.05);
+    box-shadow: 0 6px 16px rgba(102, 126, 234, 0.3);
+  }
+
+  /* 加载动画 */
+  @keyframes spin {
+    0% {
+      transform: rotate(0deg);
+    }
+
+    100% {
+      transform: rotate(360deg);
+    }
+  }
+
+  /* Token分组管理样式 */
+  .group-selection-section {
+    padding: 12px;
+    background-color: #f5f7fa;
+    border-radius: 8px;
+    border: 1px solid #e5e7eb;
+  }
+
+  .group-tag {
+    padding: 8px 12px;
+    border-radius: 6px;
+    cursor: pointer;
+    transition: all 0.3s ease;
+    user-select: none;
+    text-align: center;
+    font-weight: 500;
+  }
+
+  .group-tag:hover {
+    transform: translateY(-2px);
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
+  }
+
+  .group-tag-selected {
+    color: white;
+    font-weight: 600;
+  }
+
+  /* 响应式设计 */
+  @media (max-width: 600px) {
+    .recipient-info {
+      flex-direction: column;
+      align-items: center;
+      text-align: center;
+    }
+
+    .avatar-container {
+      margin-bottom: 12px;
+    }
+  }
+}

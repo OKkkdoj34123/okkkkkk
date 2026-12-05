@@ -7,15 +7,20 @@ import { defineConfig } from "vite";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
-async function safeImport(moduleName, humanName) {
+async function safeImport(moduleName, humanName, required = false) {
   try {
     return await import(moduleName);
   } catch (error) {
-    if (error?.code === "ERR_MODULE_NOT_FOUND") {
+    if (error?.code === "ERR_MODULE_NOT_FOUND" && !required) {
       console.warn(
         `[vite] Optional dependency "${moduleName}" (${humanName}) not found; continuing without it.`,
       );
       return null;
+    }
+    if (error?.code === "ERR_MODULE_NOT_FOUND") {
+      throw new Error(
+        `[vite] 必需依赖 "${moduleName}" (${humanName}) 缺失；请重新安装依赖后构建。`,
+      );
     }
     throw error;
   }
@@ -37,21 +42,23 @@ export default defineConfig(async () => {
   const routerModule = await safeImport(
     "unplugin-vue-router/vite",
     "file-based routing",
+    true,
   );
   const autoImportModule = await safeImport(
     "unplugin-auto-import/vite",
     "auto-imports",
+    true,
   );
   const componentsModule = await safeImport(
     "unplugin-vue-components/vite",
     "component auto-registration",
+    true,
   );
-  const componentsResolversModule = componentsModule
-    ? await safeImport(
-        "unplugin-vue-components/resolvers",
-        "component resolvers",
-      )
-    : null;
+  const componentsResolversModule = await safeImport(
+    "unplugin-vue-components/resolvers",
+    "component resolvers",
+    true,
+  );
   const unoCssModule = await safeImport("unocss/vite", "UnoCSS");
   const vueDevToolsModule = await safeImport(
     "vite-plugin-vue-devtools",
@@ -60,6 +67,7 @@ export default defineConfig(async () => {
   const vueI18nModule = await safeImport(
     "@intlify/unplugin-vue-i18n/vite",
     "Vue I18n pre-compiler",
+    true,
   );
 
   const routerPlugin = routerModule?.default?.({
@@ -151,6 +159,21 @@ export default defineConfig(async () => {
     resolve: {
       alias: {
         "@": path.resolve(__dirname, "src"),
+      },
+    },
+    build: {
+      rollupOptions: {
+        output: {
+          // 把体积大且只在特定页面用到的库拆成独立 chunk，
+          // 避免全部挤进首屏主包。
+          manualChunks(id) {
+            if (!id.includes("node_modules")) return undefined;
+            if (id.includes("html2canvas")) return "vendor-html2canvas";
+            if (id.includes("xlsx")) return "vendor-xlsx";
+            if (id.includes("naive-ui")) return "vendor-naive-ui";
+            return undefined;
+          },
+        },
       },
     },
     server: {

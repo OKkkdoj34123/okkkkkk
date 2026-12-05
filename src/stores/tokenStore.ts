@@ -127,6 +127,24 @@ const activeConnections = useLocalStorage<
 // Token分组管理
 export const tokenGroups = useLocalStorage<TokenGroup[]>("tokenGroups", []);
 
+/** 预计算「账号 → 所属分组」，避免模板渲染时每个账号反复扫描全部分组 */
+export const tokenGroupsByTokenId = computed(() => {
+  const map = new Map<string, TokenGroup[]>();
+  for (const group of tokenGroups.value) {
+    for (const tokenId of group.tokenIds) {
+      const list = map.get(tokenId) || [];
+      list.push(group);
+      map.set(tokenId, list);
+    }
+  }
+  return map;
+});
+
+/** 有效账号 id 集合，替代数组 includes 的线性查找 */
+export const validTokenIdSet = computed(
+  () => new Set(gameTokens.value.map((t) => t.id)),
+);
+
 /**
  * 重构后的Token管理存储
  * 以名称-token列表形式管理多个游戏角色
@@ -1557,17 +1575,20 @@ export const useTokenStore = defineStore("tokens", () => {
   };
 
   // 连接监控和清理
+  let monitorTimer: ReturnType<typeof setInterval> | null = null;
   const connectionMonitor = {
-    // 定期检查连接状态
+    // 定期检查连接状态；重复调用不会产生多个定时器
     startMonitoring: () => {
-      setInterval(() => {
+      if (monitorTimer) return;
+      monitorTimer = setInterval(() => {
         const now = Date.now();
+        const hidden = typeof document !== "undefined" && document.hidden;
 
         // 检查连接超时（超过30秒未活动）
         Object.entries(wsConnections.value).forEach(([tokenId, connection]) => {
           const lastActivity =
             connection.lastMessage?.timestamp || connection.connectedAt;
-          if (lastActivity) {
+          if (!hidden && lastActivity) {
             const timeSinceActivity = now - new Date(lastActivity).getTime();
             if (
               timeSinceActivity > 30000 &&
@@ -1611,6 +1632,12 @@ export const useTokenStore = defineStore("tokens", () => {
           }
         });
       }, 10000); // 每10秒检查一次
+    },
+
+    // 应用卸载或热重载时停止监控，避免定时器泄漏和跨标签状态误清理
+    stopMonitoring: () => {
+      if (monitorTimer) clearInterval(monitorTimer);
+      monitorTimer = null;
     },
 
     // 获取连接统计信息
@@ -1688,37 +1715,38 @@ export const useTokenStore = defineStore("tokens", () => {
   };
 
   // 监听localStorage变化（跨标签页通信）
-  const setupCrossTabListener = () => {
-    window.addEventListener("storage", (event) => {
-      if (event.key?.startsWith("ws_connection_")) {
-        const tokenId = event.key.replace("ws_connection_", "");
-        wsLogger.debug(
-          `检测到跨标签页连接状态变化: ${tokenId}`,
-          event.newValue,
-        );
+  let crossTabListenerBound = false;
+  const handleCrossTabStorage = (event: StorageEvent) => {
+    if (event.key?.startsWith("ws_connection_")) {
+      const tokenId = event.key.replace("ws_connection_", "");
+      wsLogger.debug(`检测到跨标签页连接状态变化: ${tokenId}`, event.newValue);
 
-        // 如果其他标签页建立了连接，考虑关闭本标签页的连接
-        if (event.newValue) {
-          try {
-            const newState = JSON.parse(event.newValue);
-            const localConnection = wsConnections.value[tokenId];
+      // 如果其他标签页建立了连接，考虑关闭本标签页的连接
+      if (event.newValue) {
+        try {
+          const newState = JSON.parse(event.newValue);
+          const localConnection = wsConnections.value[tokenId];
 
-            if (
-              newState.action === "connected" &&
-              newState.sessionId !== currentSessionId &&
-              localConnection?.status === "connected"
-            ) {
-              wsLogger.info(
-                `检测到其他标签页已连接同一token，关闭本地连接: ${tokenId}`,
-              );
-              closeWebSocketConnectionAsync(tokenId);
-            }
-          } catch (error) {
-            wsLogger.warn("解析跨标签页状态失败:", error);
+          if (
+            newState.action === "connected" &&
+            newState.sessionId !== currentSessionId &&
+            localConnection?.status === "connected"
+          ) {
+            wsLogger.info(
+              `检测到其他标签页已连接同一token，关闭本地连接: ${tokenId}`,
+            );
+            closeWebSocketConnectionAsync(tokenId);
           }
+        } catch (error) {
+          wsLogger.warn("解析跨标签页状态失败:", error);
         }
       }
-    });
+    }
+  };
+  const setupCrossTabListener = () => {
+    if (crossTabListenerBound || typeof window === "undefined") return;
+    crossTabListenerBound = true;
+    window.addEventListener("storage", handleCrossTabStorage);
   };
 
   // 初始化（页面切换可能重复调用，监听器和监控定时器只能注册一次）
@@ -1765,6 +1793,17 @@ export const useTokenStore = defineStore("tokens", () => {
 
     tokenLogger.info("Token Store 初始化完成，连接监控已启动");
   };
+
+  /** 应用卸载或热重载时释放定时器与监听器；下次初始化仍可正常启动 */
+  const disposeTokenStore = () => {
+    connectionMonitor.stopMonitoring();
+    if (crossTabListenerBound && typeof window !== "undefined") {
+      window.removeEventListener("storage", handleCrossTabStorage);
+    }
+    crossTabListenerBound = false;
+    initialized = false;
+  };
+
   const setBattleVersion = (version: number | null) => {
     gameData.value.battleVersion = version;
     gameData.value.lastUpdated = new Date().toISOString();
@@ -1845,7 +1884,7 @@ export const useTokenStore = defineStore("tokens", () => {
    * 获取token所属的分组
    */
   const getTokenGroups = (tokenId: string): TokenGroup[] => {
-    return tokenGroups.value.filter((g) => g.tokenIds.includes(tokenId));
+    return tokenGroupsByTokenId.value.get(tokenId) || [];
   };
 
   /**
@@ -1861,8 +1900,8 @@ export const useTokenStore = defineStore("tokens", () => {
    */
   const getValidGroupTokenIds = (groupId: string): string[] => {
     const tokenIds = getGroupTokenIds(groupId);
-    const validTokenIds = gameTokens.value.map((t) => t.id);
-    return tokenIds.filter((id) => validTokenIds.includes(id));
+    const validIds = validTokenIdSet.value;
+    return tokenIds.filter((id) => validIds.has(id));
   };
 
   /**
@@ -1981,10 +2020,13 @@ export const useTokenStore = defineStore("tokens", () => {
     // 连接管理增强功能
     validateConnectionUniqueness,
     connectionMonitor,
+    dispose: disposeTokenStore,
     currentSessionId: () => currentSessionId,
 
     // Token分组管理方法
     tokenGroups,
+    tokenGroupsByTokenId,
+    validTokenIdSet,
     createTokenGroup,
     deleteTokenGroup,
     updateTokenGroup,

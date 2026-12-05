@@ -9,6 +9,14 @@ import express from "express";
 import cron from "node-cron";
 import { createApiKeyMiddleware } from "./lib/apiKeyAuth.js";
 import { GameClient } from "./lib/gameClient.js";
+import {
+  HttpError,
+  normalizeLimit,
+  validateCronExpression,
+  validateIdParam,
+  validateTaskPayload,
+  validateTokenPayload,
+} from "./lib/requestValidation.js";
 
 dotenv.config();
 
@@ -152,6 +160,27 @@ function addLog(level, category, message, meta = {}) {
   if (logs.length > LOG_MAX) logs.pop();
   console.log(`[${level}] [${category}] ${message}`, meta);
 }
+
+const asyncHandler = (handler) => (req, res, next) =>
+  Promise.resolve(handler(req, res, next)).catch(next);
+
+const requireValid = (result) => {
+  if (result.error) throw new HttpError(400, result.error);
+  return result.value;
+};
+
+const failDb = (res, error, status, message) => {
+  addLog("ERROR", "api", message, { error: error?.message || String(error) });
+  return res.status(status).json({ error: message });
+};
+
+const validateCronForWrite = (payload) => {
+  const expression = payload.cron_expr || payload.cron_expression;
+  if (!expression) return;
+  if (!validateCronExpression(expression)) {
+    throw new HttpError(400, "cron 表达式格式不正确");
+  }
+};
 
 // ==================== Token 加载 ====================
 async function loadTokens() {
@@ -457,112 +486,150 @@ app.get("/health", (req, res) => {
 // Every API route uses the same credentials; /health remains public.
 app.use("/api", createApiKeyMiddleware());
 
-app.get("/api/tokens", async (req, res) => {
-  const { data, error } = await supabase
-    .from("tokens")
-    .select("*")
-    .order("created_at");
-  if (error) return res.status(500).json({ error: error.message });
-  res.json(data);
-});
+app.get(
+  "/api/tokens",
+  asyncHandler(async (req, res) => {
+    const { data, error } = await supabase
+      .from("tokens")
+      .select("*")
+      .order("created_at");
+    if (error) return failDb(res, error, 500, "读取账号列表失败");
+    res.json(data);
+  }),
+);
 
-app.post("/api/tokens", async (req, res) => {
-  const { data, error } = await supabase
-    .from("tokens")
-    .insert(req.body)
-    .select();
-  if (error) return res.status(400).json({ error: error.message });
-  res.json(data);
-});
+app.post(
+  "/api/tokens",
+  asyncHandler(async (req, res) => {
+    const payload = requireValid(validateTokenPayload(req.body));
+    const { data, error } = await supabase
+      .from("tokens")
+      .insert(payload)
+      .select();
+    if (error) return failDb(res, error, 400, "新增账号失败");
+    res.json(data);
+  }),
+);
 
-app.delete("/api/tokens/:id", async (req, res) => {
-  const { error } = await supabase
-    .from("tokens")
-    .delete()
-    .eq("id", req.params.id);
-  if (error) return res.status(400).json({ error: error.message });
-  res.json({ ok: true });
-});
+app.delete(
+  "/api/tokens/:id",
+  asyncHandler(async (req, res) => {
+    const id = requireValid(validateIdParam(req.params.id));
+    const { error } = await supabase.from("tokens").delete().eq("id", id);
+    if (error) return failDb(res, error, 400, "删除账号失败");
+    res.json({ ok: true });
+  }),
+);
 
-app.get("/api/tasks", async (req, res) => {
-  const { data, error } = await supabase
-    .from("cron_tasks")
-    .select("*")
-    .order("created_at");
-  if (error) return res.status(500).json({ error: error.message });
-  res.json(data);
-});
+app.get(
+  "/api/tasks",
+  asyncHandler(async (req, res) => {
+    const { data, error } = await supabase
+      .from("cron_tasks")
+      .select("*")
+      .order("created_at");
+    if (error) return failDb(res, error, 500, "读取任务列表失败");
+    res.json(data);
+  }),
+);
 
-app.post("/api/tasks", async (req, res) => {
-  const { data, error } = await supabase
-    .from("cron_tasks")
-    .insert(req.body)
-    .select();
-  if (error) return res.status(400).json({ error: error.message });
-  if (data && data[0]) registerCron(data[0]);
-  res.json(data);
-});
+app.post(
+  "/api/tasks",
+  asyncHandler(async (req, res) => {
+    const payload = requireValid(validateTaskPayload(req.body));
+    validateCronForWrite(payload);
+    const { data, error } = await supabase
+      .from("cron_tasks")
+      .insert(payload)
+      .select();
+    if (error) return failDb(res, error, 400, "新增任务失败");
+    if (data && data[0]) registerCron(data[0]);
+    res.json(data);
+  }),
+);
 
-app.patch("/api/tasks/:id", async (req, res) => {
-  const { data, error } = await supabase
-    .from("cron_tasks")
-    .update(req.body)
-    .eq("id", req.params.id)
-    .select();
-  if (error) return res.status(400).json({ error: error.message });
-  try {
-    await registerAllCrons();
-  } catch (reloadError) {
-    return res.status(500).json({ error: reloadError.message });
-  }
-  res.json(data);
-});
+app.patch(
+  "/api/tasks/:id",
+  asyncHandler(async (req, res) => {
+    const id = requireValid(validateIdParam(req.params.id));
+    const payload = requireValid(
+      validateTaskPayload(req.body, { partial: true }),
+    );
+    if (Object.keys(payload).length === 0) {
+      throw new HttpError(400, "请求体不能为空");
+    }
+    validateCronForWrite(payload);
+    const { data, error } = await supabase
+      .from("cron_tasks")
+      .update(payload)
+      .eq("id", id)
+      .select();
+    if (error) return failDb(res, error, 400, "更新任务失败");
+    try {
+      await registerAllCrons();
+    } catch (reloadError) {
+      return failDb(res, reloadError, 500, "重新加载定时任务失败");
+    }
+    res.json(data);
+  }),
+);
 
-app.delete("/api/tasks/:id", async (req, res) => {
-  const { error } = await supabase
-    .from("cron_tasks")
-    .delete()
-    .eq("id", req.params.id);
-  if (error) return res.status(400).json({ error: error.message });
-  try {
-    await registerAllCrons();
-  } catch (reloadError) {
-    return res.status(500).json({ error: reloadError.message });
-  }
-  res.json({ ok: true });
-});
+app.delete(
+  "/api/tasks/:id",
+  asyncHandler(async (req, res) => {
+    const id = requireValid(validateIdParam(req.params.id));
+    const { error } = await supabase.from("cron_tasks").delete().eq("id", id);
+    if (error) return failDb(res, error, 400, "删除任务失败");
+    try {
+      await registerAllCrons();
+    } catch (reloadError) {
+      return failDb(res, reloadError, 500, "重新加载定时任务失败");
+    }
+    res.json({ ok: true });
+  }),
+);
 
-app.post("/api/tasks/:id/run", async (req, res) => {
-  const { data: task } = await supabase
-    .from("cron_tasks")
-    .select("*")
-    .eq("id", req.params.id)
-    .single();
-  if (!task) return res.status(404).json({ error: "任务不存在" });
-  if (runningTaskIds.has(task.id)) {
-    return res.status(409).json({ error: "任务正在执行中", status: "running" });
-  }
-  executeTask(task).catch((err) =>
-    addLog("ERROR", "api", `手动执行失败: ${err.message}`),
-  );
-  res.json({ status: "running", task: task.name });
-});
+app.post(
+  "/api/tasks/:id/run",
+  asyncHandler(async (req, res) => {
+    const id = requireValid(validateIdParam(req.params.id));
+    const { data: task, error } = await supabase
+      .from("cron_tasks")
+      .select("*")
+      .eq("id", id)
+      .single();
+    if (error) return failDb(res, error, 500, "读取任务失败");
+    if (!task) return res.status(404).json({ error: "任务不存在" });
+    if (runningTaskIds.has(task.id)) {
+      return res
+        .status(409)
+        .json({ error: "任务正在执行中", status: "running" });
+    }
+    executeTask(task).catch((err) =>
+      addLog("ERROR", "api", `手动执行失败: ${err.message}`),
+    );
+    res.json({ status: "running", task: task.name });
+  }),
+);
 
 app.get("/api/logs", (req, res) => {
-  const limit = Math.min(Number.parseInt(req.query.limit) || 100, LOG_MAX);
+  const limit = normalizeLimit(req.query.limit, LOG_MAX, 100);
   res.json(logs.slice(0, limit));
 });
 
-app.get("/api/logs/db", async (req, res) => {
-  const limit = Math.min(Number.parseInt(req.query.limit) || 100, 500);
-  const { data, error } = await supabase
-    .from("task_logs")
-    .select("*")
-    .order("created_at", { ascending: false })
-    .limit(limit);
-  if (error) return res.status(500).json({ error: error.message });
-  res.json(data);
-});
+app.get(
+  "/api/logs/db",
+  asyncHandler(async (req, res) => {
+    const limit = normalizeLimit(req.query.limit, 500, 100);
+    const { data, error } = await supabase
+      .from("task_logs")
+      .select("*")
+      .order("created_at", { ascending: false })
+      .limit(limit);
+    if (error) return failDb(res, error, 500, "读取任务日志失败");
+    res.json(data);
+  }),
+);
 
 app.get("/api/task-definitions", (req, res) => {
   const list = Object.entries(TASK_DEFINITIONS).map(([key, val]) => ({
@@ -571,6 +638,19 @@ app.get("/api/task-definitions", (req, res) => {
     commands: val.commands.map((c) => c.cmd),
   }));
   res.json(list);
+});
+
+app.use((err, req, res, next) => {
+  const status = err instanceof HttpError ? err.status : 500;
+  if (status >= 500) {
+    addLog("ERROR", "api", "请求处理失败", {
+      error: err?.message || String(err),
+    });
+  }
+  if (res.headersSent) return next(err);
+  return res.status(status).json({
+    error: status >= 500 ? "服务器内部错误" : err.message,
+  });
 });
 
 const PORT = process.env.PORT || 3000;

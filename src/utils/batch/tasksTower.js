@@ -277,7 +277,9 @@ export function createTasksTower(deps) {
               try {
                 roleInfo = await tokenStore.sendGetRoleInfo(tokenId);
                 energy = roleInfo?.role?.tower?.energy || 0;
-              } catch (e) {}
+              } catch (e) {
+                console.debug("tasksTower: 已忽略的异常", e);
+              }
 
               // 重置连续失败计数，因为这是一个可恢复的错误
               consecutiveFailures = 0;

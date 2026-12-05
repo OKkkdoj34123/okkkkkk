@@ -25,8 +25,11 @@ const MAX_LOGS = 3000;
 /** 落盘容量：只保留最近一批，避免 localStorage 被写爆 */
 const PERSIST_LOGS = 1000;
 const STORAGE_KEY = "sharedLogCenterLogs";
+/** 高频日志场景下改为节流写盘，避免每次追加都触发同步 I/O */
+const PERSIST_INTERVAL_MS = 2000;
 
 let seq = 0;
+let storageWarned = false;
 const tabId = `log_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
 
 const hasStorage = () => typeof localStorage !== "undefined";
@@ -55,7 +58,10 @@ export const useSharedLogCenter = defineStore("sharedLogCenter", () => {
       const parsed = JSON.parse(raw);
       if (!Array.isArray(parsed)) return;
       logs.value = parsed.slice(-MAX_LOGS).map(normalize);
-      seq = Math.max(seq, ...logs.value.map((entry) => entry.id || 0));
+      seq = logs.value.reduce(
+        (max, entry) => Math.max(max, Number(entry?.id) || 0),
+        seq,
+      );
     } catch {
       // 落盘日志损坏时从空列表开始，不影响当前页面
     }
@@ -64,45 +70,87 @@ export const useSharedLogCenter = defineStore("sharedLogCenter", () => {
   hydrate();
 
   let persistTimer = null;
+  let lastPersistAt = 0;
+  const persistNow = () => {
+    try {
+      const snapshot = logs.value.slice(-PERSIST_LOGS).map((entry) => ({
+        id: entry.id,
+        uid: entry.uid,
+        time: entry.time,
+        source: entry.source,
+        type: entry.type,
+        tokenId: entry.tokenId,
+        tokenName: entry.tokenName,
+        message: entry.message,
+      }));
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(snapshot));
+    } catch (error) {
+      // 存储写满或不可用时只提示一次，避免高频日志刷屏
+      if (!storageWarned) {
+        storageWarned = true;
+        console.warn("日志无法写入本地存储，仅保留在当前页面", error);
+      }
+    }
+  };
   const persist = () => {
     if (!hasStorage()) return;
-    if (persistTimer) clearTimeout(persistTimer);
+    const wait = Math.max(
+      0,
+      PERSIST_INTERVAL_MS - (Date.now() - lastPersistAt),
+    );
+    if (wait === 0) {
+      lastPersistAt = Date.now();
+      persistNow();
+      return;
+    }
+    if (persistTimer) return;
     persistTimer = setTimeout(() => {
       persistTimer = null;
-      try {
-        localStorage.setItem(
-          STORAGE_KEY,
-          JSON.stringify(logs.value.slice(-PERSIST_LOGS)),
-        );
-      } catch {
-        // 存储满了就只保留内存日志
-      }
-    }, 300);
+      lastPersistAt = Date.now();
+      persistNow();
+    }, wait);
     persistTimer.unref?.();
   };
 
   // 跨标签页同步：按 uid 合并，避免同一条日志被重复插入
+  const handleStorage = (event) => {
+    if (event.key !== STORAGE_KEY || !event.newValue) return;
+    try {
+      const incoming = JSON.parse(event.newValue);
+      if (!Array.isArray(incoming)) return;
+      const known = new Set(logs.value.map((entry) => entry.uid));
+      const merged = [
+        ...logs.value,
+        ...incoming.filter((entry) => !known.has(entry?.uid)).map(normalize),
+      ];
+      logs.value = merged.slice(-MAX_LOGS);
+      seq = logs.value.reduce(
+        (max, entry) => Math.max(max, Number(entry?.id) || 0),
+        seq,
+      );
+    } catch {
+      // 忽略其他标签页写入的损坏内容
+    }
+  };
+  let storageListenerBound = false;
   if (
     typeof window !== "undefined" &&
     typeof window.addEventListener === "function"
   ) {
-    window.addEventListener("storage", (event) => {
-      if (event.key !== STORAGE_KEY || !event.newValue) return;
-      try {
-        const incoming = JSON.parse(event.newValue);
-        if (!Array.isArray(incoming)) return;
-        const known = new Set(logs.value.map((entry) => entry.uid));
-        const merged = [
-          ...logs.value,
-          ...incoming.filter((entry) => !known.has(entry?.uid)).map(normalize),
-        ];
-        logs.value = merged.slice(-MAX_LOGS);
-        seq = Math.max(seq, ...logs.value.map((entry) => entry.id || 0));
-      } catch {
-        // 忽略其他标签页写入的损坏内容
-      }
-    });
+    storageListenerBound = true;
+    window.addEventListener("storage", handleStorage);
   }
+  const dispose = () => {
+    if (persistTimer) {
+      clearTimeout(persistTimer);
+      persistNow();
+    }
+    persistTimer = null;
+    if (storageListenerBound && typeof window !== "undefined") {
+      window.removeEventListener("storage", handleStorage);
+    }
+    storageListenerBound = false;
+  };
 
   /**
    * 写入一条日志。
@@ -152,5 +200,6 @@ export const useSharedLogCenter = defineStore("sharedLogCenter", () => {
     appendMany,
     bySource,
     clear,
+    dispose,
   };
 });

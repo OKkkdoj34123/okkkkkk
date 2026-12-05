@@ -222,7 +222,9 @@ const autoTopUpFish = async (need, shouldBe, target) => {
     if (!role) {
       try {
         await tokenStore.sendGetRoleInfo(tokenId);
-      } catch {}
+      } catch (error) {
+        console.debug("MonthlyTasksCard: 已忽略的异常", error);
+      }
       role = tokenStore.gameData?.roleInfo?.role;
     }
     let freeUsed = 0;
@@ -290,7 +292,9 @@ const autoTopUpArena = async (need, shouldBe, target) => {
         {},
         6000,
       );
-    } catch {}
+    } catch (error) {
+      console.debug("MonthlyTasksCard: 已忽略的异常", error);
+    }
     let safetyCounter = 0;
     const safetyMaxFights = 100;
     let round = 1;

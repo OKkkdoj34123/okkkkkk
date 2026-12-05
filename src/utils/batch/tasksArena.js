@@ -72,7 +72,9 @@ export function createTasksArena(deps) {
           try {
             const roleInfo = await tokenStore.sendGetRoleInfo(tokenId);
             role = roleInfo?.role;
-          } catch {}
+          } catch (error) {
+            console.debug("tasksArena: 已忽略的异常", error);
+          }
         }
         const ticketCount = role?.items?.[1007]?.quantity || 0;
         addLog({
@@ -317,7 +319,9 @@ export function createTasksArena(deps) {
           try {
             const roleInfo = await tokenStore.sendGetRoleInfo(tokenId);
             role = roleInfo?.role;
-          } catch {}
+          } catch (error) {
+            console.debug("tasksArena: 已忽略的异常", error);
+          }
         }
         let freeUsed = 0;
         const lastFreeTime = Number(
@@ -695,7 +699,9 @@ export function createTasksArena(deps) {
           try {
             const roleInfo = await tokenStore.sendGetRoleInfo(tokenId);
             role = roleInfo?.role;
-          } catch {}
+          } catch (error) {
+            console.debug("tasksArena: 已忽略的异常", error);
+          }
         }
         const ticketCount = role?.items?.[1007]?.quantity || 0;
         addLog({

@@ -117,16 +117,26 @@ export const useTaskCoordinator = defineStore("taskCoordinator", () => {
 
   // 跨标签页同步：任一标签页切换开关后，其余标签页的 ref 必须同步更新，
   // 否则会出现「推关页已开启、定时任务页仍按关闭逻辑执行」的单向握手失效。
+  let storageListenerBound = false;
+  const handleStorage = (event) => {
+    if (event.key === COORDINATION_KEY || event.key === null) {
+      enabled.value = readEnabled();
+    }
+  };
   if (
     typeof window !== "undefined" &&
     typeof window.addEventListener === "function"
   ) {
-    window.addEventListener("storage", (event) => {
-      if (event.key === COORDINATION_KEY || event.key === null) {
-        enabled.value = readEnabled();
-      }
-    });
+    storageListenerBound = true;
+    window.addEventListener("storage", handleStorage);
   }
+
+  const dispose = () => {
+    if (storageListenerBound && typeof window !== "undefined") {
+      window.removeEventListener("storage", handleStorage);
+    }
+    storageListenerBound = false;
+  };
 
   /** 本标签页唯一标识 */
   const tabId = makeTabId();
@@ -543,5 +553,6 @@ export const useTaskCoordinator = defineStore("taskCoordinator", () => {
     resumePush,
     pendingHandoff,
     reset,
+    dispose,
   };
 });

@@ -20,6 +20,9 @@ import { computed, onMounted, onUnmounted } from "vue";
 import { useTheme } from "@/composables/useTheme";
 import { useBatchTaskRuntime } from "@/stores/batchTaskRuntime";
 import { useGlobalTaskScheduler } from "@/stores/globalTaskScheduler";
+import { useSharedLogCenter } from "@/stores/sharedLogCenter";
+import { useTaskCoordinator } from "@/stores/taskCoordinator";
+import { useTokenStore } from "@/stores/tokenStore";
 
 const { isDark, initTheme, setupSystemThemeListener, updateReactiveState } =
   useTheme();
@@ -84,6 +87,11 @@ onMounted(() => {
 onUnmounted(() => {
   window.removeEventListener("theme-change", handleThemeChange);
   globalTaskScheduler.stop();
+  // 释放跨标签监听器与连接监控定时器，避免热重载/卸载后叠加执行
+  batchTaskRuntime.dispose();
+  useTaskCoordinator().dispose();
+  useSharedLogCenter().dispose();
+  useTokenStore().dispose();
 });
 </script>
 

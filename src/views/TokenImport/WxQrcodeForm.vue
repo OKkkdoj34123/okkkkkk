@@ -545,7 +545,9 @@ const getEncryptedData = async (code) => {
   try {
     console.log("加密后的登录 JSON:", encoded);
     console.log("解密:", decodePayload(encoded));
-  } catch (err) {}
+  } catch (err) {
+    console.debug("WxQrcodeForm: 已忽略的异常", err);
+  }
 
   const loginUrl =
     `/api/hortor/comb-login-server/api/v1/login` +

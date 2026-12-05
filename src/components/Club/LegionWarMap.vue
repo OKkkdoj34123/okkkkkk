@@ -722,7 +722,9 @@ onMounted(async () => {
     legionWarStore.connect().catch((e) => {
       console.error("Auto connect failed", e);
     });
-  } catch (e) {}
+  } catch (e) {
+    console.debug("LegionWarMap: 已忽略的异常", e);
+  }
 });
 
 watch(isAccessible, async (accessible) => {

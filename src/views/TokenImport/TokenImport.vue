@@ -1985,7 +1985,9 @@ const openGame = async () => {
   let binList = [];
   try {
     binList = JSON.parse(localStorage.getItem("bin_file_list") || "[]");
-  } catch (e) {}
+  } catch (e) {
+    console.debug("TokenImport: 已忽略的异常", e);
+  }
   if (!binList.find((i) => i.id === token.id)) {
     binList.push({
       id: token.id,

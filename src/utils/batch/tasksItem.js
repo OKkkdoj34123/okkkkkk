@@ -1120,7 +1120,9 @@ export function createTasksItem(deps) {
           try {
             const roleInfo = await tokenStore.sendGetRoleInfo(tokenId);
             role = roleInfo?.role;
-          } catch {}
+          } catch (error) {
+            console.debug("tasksItem: 已忽略的异常", error);
+          }
         }
         // 普通鱼竿: 1011, 黄金鱼竿: 1012
         const rodId = fishType === 1 ? 1011 : 1012;
