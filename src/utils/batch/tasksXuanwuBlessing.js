@@ -1,7 +1,7 @@
 /**
  * 玄武赐福（通行证活动）批量任务
- * 顺序执行：任务领取 -> 通行证奖励 -> 免费珍宝 -> 抽奖10次（每次领累计奖）-> 点卯 -> 抽奖后二次领取
- * 抽奖会推进任务进度（如"抽奖X次"类任务），故抽奖后需重新拉取并再领一轮
+ * 顺序执行：任务领取 -> 通行证奖励 -> 免费珍宝 -> 点卯 -> 抽奖10次（每次领累计奖，券不足则补给重试）-> 抽奖后二次领取
+ * 点卯和任务都会产出抽奖券，先领再抽，避免券发下来时抽奖已经结束
  */
 
 import { getXuanwuActBase } from "@/utils/towerActId";
@@ -16,6 +16,9 @@ const DRAW_TIMES = 10;
 
 // 累计抽奖奖励起始ID（当服务器未返回已领取记录时使用）
 const LOTTERY_CUMULATIVE_START_ID = 1;
+
+// 抽奖券不足时，最多重新领取任务补给几次
+const MAX_LOTTERY_RESCUE_ROUNDS = 2;
 
 // 通行证奖励领取最大轮数
 const MAX_REWARD_ROUNDS = 10;
@@ -230,10 +233,32 @@ export function createTasksXuanwuBlessing(deps) {
     }
   };
 
-  /** 抽奖（10次，每次推进抽奖类任务进度并领取累计奖） */
-  const doLottery = async (tokenId, tokenName) => {
+  /** 判断是否是抽奖券不足类错误 */
+  const isTicketShortage = (error) => {
+    const text = error?.message || "";
+    return (
+      text.includes("400000") ||
+      text.includes("物品不存在") ||
+      text.includes("400010") ||
+      text.includes("物品数量不足")
+    );
+  };
+
+  /** 抽奖券不足时，重新拉取并领取任务和通行证奖励补给 */
+  const refuelLotteryTickets = async (tokenId, actId, tokenName) => {
+    const latestInfo = await fetchWarOrder(tokenId, actId);
+    if (!latestInfo) return false;
+
+    const extra = await claimTasks(tokenId, actId, latestInfo, tokenName);
+    const extraPass = await claimPassRewards(tokenId, actId, tokenName);
+    return extra.claimed > 0 || extraPass > 0;
+  };
+
+  /** 抽奖（10次，券不足时补给重试，每次领累计奖） */
+  const doLottery = async (tokenId, actId, tokenName) => {
     let currentId = await resolveNextCumulativeId(tokenId);
     let count = 0;
+    let rescueRounds = 0;
 
     for (let i = 0; i < DRAW_TIMES; i++) {
       if (shouldStop.value) break;
@@ -253,10 +278,37 @@ export function createTasksXuanwuBlessing(deps) {
           currentId += 1;
         }
       } catch (error) {
+        if (
+          isTicketShortage(error) &&
+          rescueRounds < MAX_LOTTERY_RESCUE_ROUNDS
+        ) {
+          rescueRounds++;
+          log(
+            `${tokenName} 抽奖券不足，重新领取任务补给（第${rescueRounds}次）`,
+            "warning",
+          );
+          const refilled = await refuelLotteryTickets(
+            tokenId,
+            actId,
+            tokenName,
+          );
+          await delay(commandDelay);
+          if (refilled) {
+            i -= 1;
+            continue;
+          }
+        }
         log(`${tokenName} 抽奖失败: ${error.message || "未知错误"}`, "warning");
         break;
       }
       await delay(commandDelay);
+    }
+
+    if (count < DRAW_TIMES && !shouldStop.value) {
+      log(
+        `${tokenName} 抽奖结束: ${count}/${DRAW_TIMES}，抽奖券不足或不可继续`,
+        "warning",
+      );
     }
     return count;
   };
@@ -334,13 +386,14 @@ export function createTasksXuanwuBlessing(deps) {
         await buyFreeGoods(tokenId, goodsId, token.name);
         await delay(commandDelay);
 
-        // 3. 抽奖（会推进"抽奖X次"类任务进度）
-        const lotteryCnt = await doLottery(tokenId, token.name);
-
-        // 4. 点卯补领（同样可能推进任务进度）
+        // 3. 点卯补领：先领再抽，避免抽奖券在抽奖结束后才发下来
         const signCnt = await claimSign(tokenId, signActivityId, token.name);
+        await delay(commandDelay);
 
-        // 5. 抽奖/点卯后重新拉取，领取新完成的任务
+        // 4. 抽奖（券不足时重新领任务补给再抽，会推进"抽奖X次"类任务进度）
+        const lotteryCnt = await doLottery(tokenId, actId, token.name);
+
+        // 5. 抽奖后重新拉取，领取新完成的任务
         let secondClaimed = 0;
         if (lotteryCnt > 0 || signCnt > 0) {
           const latestInfo = await fetchWarOrder(tokenId, actId);
