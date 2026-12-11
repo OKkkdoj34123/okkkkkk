@@ -1,6 +1,6 @@
 /**
  * 玄武赐福（通行证活动）批量任务
- * 顺序执行：任务领取 -> 通行证奖励 -> 免费珍宝 -> 抽奖 -> 点卯 -> 抽奖后二次领取
+ * 顺序执行：任务领取 -> 通行证奖励 -> 免费珍宝 -> 抽奖10次（每次领累计奖）-> 点卯 -> 抽奖后二次领取
  * 抽奖会推进任务进度（如"抽奖X次"类任务），故抽奖后需重新拉取并再领一轮
  */
 
@@ -11,8 +11,11 @@ const WAR_ORDER_SUFFIX = "1";
 const SIGN_SUFFIX = "5";
 const GOODS_SUFFIX = "41";
 
-// 抽奖次数（默认1次，需要连抽改成10即可）
-const DRAW_TIMES = 1;
+// 抽奖次数：与对方实现一致，单账号连续抽奖10次
+const DRAW_TIMES = 10;
+
+// 累计抽奖奖励起始ID（当服务器未返回已领取记录时使用）
+const LOTTERY_CUMULATIVE_START_ID = 1;
 
 // 通行证奖励领取最大轮数
 const MAX_REWARD_ROUNDS = 10;
@@ -187,23 +190,51 @@ export function createTasksXuanwuBlessing(deps) {
     }
   };
 
-  /** 抽奖（会推进抽奖类任务进度） */
-  const doLottery = async (tokenId, tokenName) => {
+  /** 计算下一个可领取的累计抽奖奖励ID */
+  const resolveNextCumulativeId = async (tokenId) => {
     try {
-      const lotteryInfo = await tokenStore.sendMessageWithPromise(
+      const res = await tokenStore.sendMessageWithPromise(
         tokenId,
         "activity_getlotteryinfo",
         {},
         8000,
       );
-      log(
-        `${tokenName} 抽奖信息: ${JSON.stringify(lotteryInfo?.lotteryInfo || {})}`,
-      );
+      const claimedMap = res?.lotteryInfo?.cumulativeClaimedMap || {};
+      const claimedIds = Object.keys(claimedMap)
+        .map(Number)
+        .filter((id) => Number.isFinite(id));
+      return claimedIds.length
+        ? Math.max(...claimedIds) + 1
+        : LOTTERY_CUMULATIVE_START_ID;
     } catch {
-      // 抽奖信息获取失败不影响抽奖
+      return LOTTERY_CUMULATIVE_START_ID;
     }
+  };
 
+  /** 领取累计抽奖奖励，成功返回 true */
+  const claimLotteryCumulative = async (tokenId, id, tokenName) => {
+    try {
+      const res = await tokenStore.sendMessageWithPromise(
+        tokenId,
+        "activity_claimlotterycumulative",
+        { id },
+        8000,
+      );
+      log(
+        `${tokenName} 累计抽奖${id}领取: ${formatReward(res?.reward || []) || "无奖励"}`,
+        "success",
+      );
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  /** 抽奖（10次，每次推进抽奖类任务进度并领取累计奖） */
+  const doLottery = async (tokenId, tokenName) => {
+    let currentId = await resolveNextCumulativeId(tokenId);
     let count = 0;
+
     for (let i = 0; i < DRAW_TIMES; i++) {
       if (shouldStop.value) break;
       try {
@@ -218,6 +249,9 @@ export function createTasksXuanwuBlessing(deps) {
           "success",
         );
         count++;
+        if (await claimLotteryCumulative(tokenId, currentId, tokenName)) {
+          currentId += 1;
+        }
       } catch (error) {
         log(`${tokenName} 抽奖失败: ${error.message || "未知错误"}`, "warning");
         break;
