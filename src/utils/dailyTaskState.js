@@ -195,10 +195,10 @@ async function fetchWithProxyFallback(url, init) {
 }
 
 /**
- * Load task targets from the official data version returned by the game server.
+ * Load task targets using the version published by the official CDN.
  * Only immutable configuration is cached; role progress is never cached here.
- * @param {object} tokenStore Live command transport.
- * @param {string} tokenId Selected account identity.
+ * @param {object} tokenStore Retained for existing callers.
+ * @param {string} tokenId Retained for existing callers.
  * @param {Function} [fetchConfig] Fetch implementation for the official CDN.
  * @returns {Promise<object>} Validated task definitions and point-reward thresholds.
  */
@@ -207,54 +207,27 @@ export async function loadDailyTaskConfig(
   tokenId,
   fetchConfig = fetchWithProxyFallback,
 ) {
-  const response = await tokenStore.sendMessageWithPromise(
-    tokenId,
-    "system_getdatabundlever",
-    {},
-    15000,
+  // 版本号必须取自 CDN 的 version.json，而不是 WebSocket 的
+  // system_getdatabundlever (dataBundleVer)：两者不在同一命名空间，
+  // dataBundleVer 对应的数据包不以 data/<ver>/config.json 形式发布。
+  const versionResponse = await fetchConfig(
+    "https://xxz-xyzw-res.hortorgames.com/data/version.json",
+    { signal: AbortSignal.timeout(15000) },
   );
-  const version = response?.dataBundleVer;
+  if (!versionResponse.ok) throw new Error("官方任务配置版本读取失败");
+  const versionInfo = await versionResponse.json();
+  const version = versionInfo?.version;
   if (typeof version !== "string" || !/^[\w-]+$/.test(version))
-    throw new Error("服务器未提供有效的任务配置版本");
+    throw new Error("官方未提供有效的任务配置版本");
   if (!configsByVersion.has(version)) {
     const loading = (async () => {
-      const fetchOptions = () => ({
-        signal: AbortSignal.timeout(CONFIG_FETCH_TIMEOUT_MS),
-      });
-      const configUrl = (v) => `${CONFIG_CDN_ORIGIN}/data/${v}/config.json`;
-
-      let response = await fetchConfig(configUrl(version), fetchOptions());
-      let usedVersion = version;
-
-      // Some game servers report a data version that has not been published
-      // to the public CDN. Fall back to the version advertised by the
-      // official manifest so those servers can still read daily-task targets.
-      if (response.status === 404) {
-        const manifestResponse = await fetchConfig(
-          `${CONFIG_CDN_ORIGIN}/data/version.json`,
-          fetchOptions(),
-        );
-        if (!manifestResponse.ok)
-          throw new Error(
-            `官方任务配置读取失败 (版本 ${version} HTTP 404，官方版本清单 HTTP ${manifestResponse.status ?? "未知"})`,
-          );
-        const manifest = await manifestResponse.json();
-        const fallbackVersion = manifest?.version;
-        if (
-          typeof fallbackVersion !== "string" ||
-          !/^[\w-]+$/.test(fallbackVersion) ||
-          fallbackVersion === version
-        )
-          throw new Error(
-            `官方任务配置读取失败 (版本 ${version} HTTP 404，官方版本清单未提供可用替代版本)`,
-          );
-        usedVersion = fallbackVersion;
-        response = await fetchConfig(configUrl(fallbackVersion), fetchOptions());
-      }
-
+      const response = await fetchConfig(
+        `${CONFIG_CDN_ORIGIN}/data/${version}/config.json`,
+        { signal: AbortSignal.timeout(CONFIG_FETCH_TIMEOUT_MS) },
+      );
       if (!response.ok)
         throw new Error(
-          `官方任务配置读取失败 (版本 ${version}${usedVersion === version ? "" : ` → ${usedVersion}`} HTTP ${response.status ?? "未知"})`,
+          `官方任务配置读取失败 (版本 ${version} HTTP ${response.status ?? "未知"})`,
         );
       const config = await response.json();
       return validateDailyTaskConfig(config);
@@ -269,6 +242,34 @@ export async function loadDailyTaskConfig(
     }
   }
   return configsByVersion.get(version);
+}
+
+// 军团月赛在 LegionScheduleConf 中为类型 2，与巅峰赛的赛程无关。
+export function getWarGuessDates(schedule) {
+  return Object.values(schedule ?? {})
+    .filter(
+      (row) =>
+        row?.legionWarType === 2 &&
+        /^\d{4}\/\d{2}\/\d{2}$/.test(row.serverDate),
+    )
+    .map((row) => row.serverDate)
+    .sort();
+}
+
+// 游戏按东八区日期开放助威，20:00 开赛前 5 分钟截止。
+export function getWarGuessWindow(dates, now = Date.now()) {
+  const today = new Date(now + 8 * 3600000)
+    .toISOString()
+    .slice(0, 10)
+    .replaceAll("-", "/");
+  const next = dates.find((date) => date >= today);
+  if (!next) return { open: false, tip: "暂无月赛赛程" };
+  if (next !== today)
+    return { open: false, tip: `月赛助威仅在决赛日 ${next} 19:55 前开放` };
+  const closesAt = Date.parse(`${today.replaceAll("/", "-")}T19:55:00+08:00`);
+  if (now >= closesAt)
+    return { open: false, tip: `月赛助威已截止（${today} 19:55）` };
+  return { open: true, tip: "", closesAt };
 }
 
 /**
@@ -315,6 +316,7 @@ export function validateDailyTaskConfig(config) {
     tasks,
     dailyRewards,
     weeklyRewards,
+    warGuessDates: getWarGuessDates(config.LegionScheduleConf),
     ...(Number.isFinite(claimSeconds) && claimSeconds > 0
       ? { hangUpClaimInterval: claimSeconds * 1000 }
       : {}),

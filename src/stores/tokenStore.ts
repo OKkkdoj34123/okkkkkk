@@ -15,6 +15,7 @@ import {
   setAuthUserRateLimiterCallback,
   transformToken,
 } from "@/utils/token";
+import { getTokenErrorMessage } from "@/utils/tokenLogin";
 import {
   refreshTokenFromCombUser,
   roleIndexFromServerId,
@@ -51,7 +52,14 @@ declare interface WebSocketConnection {
   status:
     "connecting" | "connected" | "disconnecting" | "disconnected" | "error";
   client: XyzwWebSocketClient | null;
-  lastError: { timestamp: string; error: string } | null;
+  lastError: {
+    timestamp: string;
+    error: string;
+    code?: number;
+    rawMessage?: string;
+  } | null;
+  authenticated?: boolean;
+  loginTimer?: ReturnType<typeof setTimeout>;
   tokenId: string;
   sessionId: string;
   createdAt: string;
@@ -102,6 +110,29 @@ export const tokenGroups = useLocalStorage<TokenGroup[]>("tokenGroups", []);
 export const useTokenStore = defineStore("tokens", () => {
   const wsConnections = ref<WebCtx>({}); // WebSocket连接状态
   const connectionLocks = ref<LockCtx>({}); // 连接操作锁，防止竞态条件
+
+  const clearLoginTimer = (connection?: Partial<WebSocketConnection>) => {
+    if (connection?.loginTimer) clearTimeout(connection.loginTimer);
+    if (connection) connection.loginTimer = undefined;
+  };
+
+  const setTokenConnectionError = (
+    tokenId: string,
+    error: unknown,
+    code = 0,
+  ) => {
+    const connection = wsConnections.value[tokenId] || { tokenId };
+    clearLoginTimer(connection);
+    connection.status = "error";
+    connection.authenticated = false;
+    connection.lastError = {
+      timestamp: new Date().toISOString(),
+      error: getTokenErrorMessage(error, code),
+      code: Number(code) || undefined,
+      rawMessage: typeof error === "string" ? error : undefined,
+    };
+    wsConnections.value[tokenId] = connection;
+  };
 
   // 游戏数据存储
   const gameData = ref({
@@ -320,7 +351,7 @@ export const useTokenStore = defineStore("tokens", () => {
     // 更新最后使用时间
     updateToken(tokenId, { lastUsed: new Date().toISOString() });
     //避免点击断开链接
-    if (isConnected) {
+    if ((isConnected || isConnecting) && !forceReconnect) {
       return token;
     }
     // 智能连接判断
@@ -486,19 +517,30 @@ export const useTokenStore = defineStore("tokens", () => {
         gameLogger.warn(`消息处理跳过 [${tokenId}]: 无效消息`);
         return;
       }
-      if (message.error) {
-        const errText = String(message.error).toLowerCase();
+      const cmd = message.cmd?.toLowerCase();
+      if (message.error || Number(message.code)) {
+        const errText = String(
+          message.error || message.hint || "",
+        ).toLowerCase();
         gameLogger.warn(`消息处理跳过 [${tokenId}]:`, message.error);
+        const authFailure =
+          /check token error|invalid token|token.*(?:expir|过期|无效)|登录已失效|认证失败|kick/i.test(
+            errText,
+          );
+        const loginResponse =
+          !wsConnections.value[tokenId]?.authenticated &&
+          (!cmd || cmd === "role_getroleinforesp");
+        if (loginResponse || authFailure) {
+          setTokenConnectionError(
+            tokenId,
+            message.error || message.hint || "认证失败",
+            message.code,
+          );
+          client.disconnect();
+          updateCrossTabConnectionState(tokenId, "disconnected");
+          releaseConnectionLock(tokenId, "connect");
+        }
         if (errText.includes("token") && errText.includes("expired")) {
-          const conn = wsConnections.value[tokenId];
-          if (conn) {
-            conn.status = "error";
-            conn.lastError = {
-              timestamp: new Date().toISOString(),
-              error: "token expired",
-            };
-          }
-
           const gameToken = gameTokens.value.find((t) => t.id === tokenId);
           if (gameToken) {
             // 调用统一的Token刷新逻辑
@@ -513,10 +555,16 @@ export const useTokenStore = defineStore("tokens", () => {
         return;
       }
 
-      const cmd = message.cmd?.toLowerCase();
       const body = message.getData();
 
       if (cmd === "role_getroleinforesp") {
+        // An open socket is not a successful login until role data is received.
+        const connection = wsConnections.value[tokenId];
+        if (connection && body?.role) {
+          clearLoginTimer(connection);
+          connection.authenticated = true;
+          connection.lastError = null;
+        }
         syncRandomSeedFromStatistics(tokenId, body, client);
 
         // 更新头像
@@ -749,6 +797,7 @@ export const useTokenStore = defineStore("tokens", () => {
     tokenId: string,
     base64Token: string,
     customWsUrl = null,
+    expectedConnection?: Partial<WebSocketConnection> | null,
   ) => {
     wsLogger.info(`开始创建连接: ${tokenId}`);
 
@@ -760,10 +809,21 @@ export const useTokenStore = defineStore("tokens", () => {
     }
 
     try {
+      if (
+        expectedConnection !== undefined &&
+        (wsConnections.value[tokenId] ?? null) !== expectedConnection
+      ) {
+        releaseConnectionLock(tokenId, "connect");
+        return null;
+      }
       // 2. 检查跨标签页连接状态
       const crossTabState = checkCrossTabConnection(tokenId);
       if (crossTabState) {
         wsLogger.debug(`跳过创建，其他标签页已有连接: ${tokenId}`);
+        setTokenConnectionError(
+          tokenId,
+          "此账号正在其他标签页连接，请先断开后再登录",
+        );
         releaseConnectionLock(tokenId, "connect");
         return null;
       }
@@ -774,7 +834,7 @@ export const useTokenStore = defineStore("tokens", () => {
       // 4. 如果存在现有连接，先优雅关闭
       if (wsConnections.value[tokenId]) {
         wsLogger.debug(`优雅关闭现有连接: ${tokenId}`);
-        await closeWebSocketConnectionAsync(tokenId);
+        await closeWebSocketConnectionAsync(tokenId, true);
       }
 
       // 5. 解析token
@@ -816,6 +876,7 @@ export const useTokenStore = defineStore("tokens", () => {
         connectedAt: null,
         lastMessage: null,
         lastError: null,
+        authenticated: false,
         reconnectAttempts: 0,
         randomSeedSynced: false,
         lastRandomSeedSource: null,
@@ -826,10 +887,24 @@ export const useTokenStore = defineStore("tokens", () => {
       const connection = wsConnections.value[tokenId];
       const isCurrentConnection = () =>
         wsConnections.value[tokenId] === connection;
+      const startLoginTimer = () => {
+        connection.loginTimer = setTimeout(() => {
+          if (!isCurrentConnection() || connection.authenticated) return;
+          setTokenConnectionError(tokenId, "登录超时，请检查网络后重试");
+          wsClient.disconnect();
+          updateCrossTabConnectionState(tokenId, "disconnected");
+          releaseConnectionLock(tokenId, "connect");
+        }, 20000);
+      };
+      startLoginTimer();
 
       // 9. 设置事件监听（增强版）
       wsClient.onConnect = () => {
-        if (!isCurrentConnection()) return;
+        if (!isCurrentConnection() || connection.status === "disconnecting")
+          return;
+        connection.authenticated = false;
+        connection.lastError = null;
+        if (!connection.loginTimer) startLoginTimer();
         wsLogger.wsConnect(tokenId);
         if (wsConnections.value[tokenId]) {
           wsConnections.value[tokenId].status = "connected";
@@ -851,12 +926,28 @@ export const useTokenStore = defineStore("tokens", () => {
 
       wsClient.onDisconnect = async (event) => {
         if (!isCurrentConnection()) return;
+        clearLoginTimer(connection);
+        releaseConnectionLock(tokenId, "connect");
         const reason = event.code === 1006 ? "异常断开" : event.reason || "";
         wsLogger.wsDisconnect(tokenId, reason);
         if (wsConnections.value[tokenId]) {
           const conn = wsConnections.value[tokenId];
           const wasDisconnecting = conn.status === "disconnecting";
-          conn.status = "disconnected";
+          if (!wasDisconnecting) {
+            if (!conn.lastError) {
+              setTokenConnectionError(
+                tokenId,
+                event.reason ||
+                  (conn.authenticated
+                    ? "连接已断开，请重新登录"
+                    : "登录连接已断开，请刷新 Token 或检查网络后重试"),
+              );
+            }
+            conn.status = "error";
+          } else {
+            conn.status = "disconnected";
+          }
+          conn.authenticated = false;
           conn.randomSeedSynced = false;
           updateCrossTabConnectionState(tokenId, "disconnected");
 
@@ -873,14 +964,7 @@ export const useTokenStore = defineStore("tokens", () => {
       wsClient.onError = (error) => {
         if (!isCurrentConnection()) return;
         wsLogger.wsError(tokenId, error);
-        if (wsConnections.value[tokenId]) {
-          wsConnections.value[tokenId].status = "error";
-          wsConnections.value[tokenId].lastError = {
-            timestamp: new Date().toISOString(),
-            error: error.toString(),
-            url: wsUrl,
-          };
-        }
+        setTokenConnectionError(tokenId, error);
         releaseConnectionLock(tokenId, "connect");
       };
 
@@ -907,6 +991,7 @@ export const useTokenStore = defineStore("tokens", () => {
       return wsClient;
     } catch (error) {
       wsLogger.error(`创建连接失败 [${tokenId}]:`, error);
+      setTokenConnectionError(tokenId, error);
       updateCrossTabConnectionState(tokenId, "disconnected");
       releaseConnectionLock(tokenId, "connect");
       return null;
@@ -916,9 +1001,15 @@ export const useTokenStore = defineStore("tokens", () => {
   /**
    * Close the current transport before replacing its connection record.
    * @param {string} tokenId Account connection to close.
+   * @param {boolean} replacing Whether the caller holds the next connection lock.
+   * @param {object} [expected] Close only this connection if supplied.
    * @returns {Promise<void>} Resolves after transport closure or the five-second limit.
    */
-  const closeWebSocketConnectionAsync = async (tokenId: string) => {
+  const closeWebSocketConnectionAsync = async (
+    tokenId: string,
+    replacing = false,
+    expected?: Partial<WebSocketConnection>,
+  ) => {
     const lockAcquired = await acquireConnectionLock(tokenId, "disconnect");
     if (!lockAcquired) {
       wsLogger.warn(`无法获取断开连接锁: ${tokenId}`);
@@ -927,10 +1018,15 @@ export const useTokenStore = defineStore("tokens", () => {
 
     try {
       const connection = wsConnections.value[tokenId];
+      if (expected && connection !== expected) return;
+      clearLoginTimer(connection);
       if (connection && connection.client) {
         wsLogger.debug(`开始优雅关闭连接: ${tokenId}`);
 
+        if (!replacing && connection.status === "connecting")
+          releaseConnectionLock(tokenId, "connect");
         connection.status = "disconnecting";
+        connection.authenticated = false;
         updateCrossTabConnectionState(tokenId, "disconnecting");
 
         // disconnect() clears client.socket immediately, before the native close event.
@@ -970,10 +1066,15 @@ export const useTokenStore = defineStore("tokens", () => {
   };
 
   // 同步版本的关闭连接（保持向后兼容）
-  const closeWebSocketConnection = (tokenId: string) => {
-    closeWebSocketConnectionAsync(tokenId).catch((error) => {
-      wsLogger.error(`关闭连接异步操作失败 [${tokenId}]:`, error);
-    });
+  const closeWebSocketConnection = (
+    tokenId: string,
+    expected?: Partial<WebSocketConnection>,
+  ) => {
+    return closeWebSocketConnectionAsync(tokenId, false, expected).catch(
+      (error) => {
+        wsLogger.error(`关闭连接异步操作失败 [${tokenId}]:`, error);
+      },
+    );
   };
 
   const getWebSocketStatus = (tokenId: string) => {

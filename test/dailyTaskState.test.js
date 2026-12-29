@@ -111,55 +111,69 @@ test("point reward selection uses server points and claimed map for daily and we
   );
 });
 
-test("config version is verified each run while immutable configuration requests are merged", async () => {
-  let reads = 0;
-  let versions = 0;
-  const store = {
-    async sendMessageWithPromise() {
-      versions++;
-      return { dataBundleVer: "test-config-merge" };
-    },
-  };
-  const fetchConfig = async () => {
-    reads++;
+// loadDailyTaskConfig no longer talks to the game server: the version comes
+// from the CDN's version.json, so every fetch mock routes by URL.
+const VERSION_URL = "xxz-xyzw-res.hortorgames.com/data/version.json";
+
+function fetchMock({ version = "test-config", configResults = [] } = {}) {
+  let versionReads = 0;
+  let configReads = 0;
+  const fetchConfig = async (url) => {
+    if (url.includes(VERSION_URL)) {
+      versionReads++;
+      return {
+        ok: true,
+        json: async () => ({
+          version:
+            typeof version === "function" ? version(versionReads) : version,
+        }),
+      };
+    }
+    const result =
+      configResults[Math.min(configReads, configResults.length - 1)];
+    configReads++;
+    if (typeof result === "function") return result(configReads);
+    if (result) return result;
     return { ok: true, json: async () => officialConfig() };
   };
+  return {
+    fetchConfig,
+    reads: () => ({ versionReads, configReads }),
+  };
+}
+
+test("config version comes from the CDN while immutable configuration requests are merged", async () => {
+  const mock = fetchMock();
   const [a, b] = await Promise.all([
-    loadDailyTaskConfig(store, "a", fetchConfig),
-    loadDailyTaskConfig(store, "b", fetchConfig),
+    loadDailyTaskConfig({}, "a", mock.fetchConfig),
+    loadDailyTaskConfig({}, "b", mock.fetchConfig),
   ]);
   assert.equal(a, b);
-  assert.equal(reads, 1);
-  assert.equal(versions, 2);
+  // One version.json read per call, but only one config.json download.
+  assert.deepEqual(mock.reads(), { versionReads: 2, configReads: 1 });
 });
 
 test("failed config reads can be retried and unsafe versions are rejected", async () => {
-  let attempt = 0;
-  const store = {
-    async sendMessageWithPromise() {
-      return { dataBundleVer: "test-config-retry" };
-    },
-  };
-  const fetchConfig = async () => ({
-    ok: ++attempt > 1,
-    json: async () => officialConfig(),
+  // A distinct version per test: configsByVersion is module-scoped and shared.
+  const failingThenWorking = fetchMock({
+    version: "test-config-retry",
+    configResults: [
+      { ok: false, json: async () => ({}) },
+      { ok: true, json: async () => officialConfig() },
+    ],
   });
   await assert.rejects(
-    loadDailyTaskConfig(store, "a", fetchConfig),
+    loadDailyTaskConfig({}, "a", failingThenWorking.fetchConfig),
     /读取失败/,
   );
-  await loadDailyTaskConfig(store, "a", fetchConfig);
-  assert.equal(attempt, 2);
+  await loadDailyTaskConfig({}, "a", failingThenWorking.fetchConfig);
+  assert.deepEqual(failingThenWorking.reads(), {
+    versionReads: 2,
+    configReads: 2,
+  });
+  const unsafe = fetchMock({ version: "../invalid" });
   await assert.rejects(
-    loadDailyTaskConfig(
-      {
-        async sendMessageWithPromise() {
-          return { dataBundleVer: "../invalid" };
-        },
-      },
-      "a",
-      fetchConfig,
-    ),
+    loadDailyTaskConfig({}, "a", unsafe.fetchConfig),
     /有效/,
   );
 });
@@ -178,12 +192,16 @@ test("an evicted failed config request cannot remove a newer cached request for 
   const started = new Promise((resolve) => {
     entered = resolve;
   });
-  let readsA = 0;
-  const store = {
-    sendMessageWithPromise: async (id) => ({ dataBundleVer: id }),
-  };
+  const versions = ["cache-race-a", "cache-race-b", "cache-race-a"];
+  let versionCalls = 0;
+  let configReadsA = 0;
   const fetchConfig = async (url) => {
-    if (url.includes("cache-race-a") && ++readsA === 1) {
+    if (url.includes(VERSION_URL)) {
+      const current = versions[Math.min(versionCalls, versions.length - 1)];
+      versionCalls++;
+      return { ok: true, json: async () => ({ version: current }) };
+    }
+    if (url.includes("cache-race-a") && ++configReadsA === 1) {
       entered();
       return new Promise((resolve, reject) => {
         rejectFirst = reject;
@@ -191,23 +209,20 @@ test("an evicted failed config request cannot remove a newer cached request for 
     }
     return { ok: true, json: async () => officialConfig() };
   };
-  const first = loadDailyTaskConfig(store, "cache-race-a", fetchConfig);
+  const first = loadDailyTaskConfig({}, "a", fetchConfig);
   const rejected = assert.rejects(first, /first request failed/);
   await started;
-  await loadDailyTaskConfig(store, "cache-race-b", fetchConfig);
-  await loadDailyTaskConfig(store, "cache-race-a", fetchConfig);
+  // Evict A with B, then reload A before its original request fails.
+  await loadDailyTaskConfig({}, "a", fetchConfig);
+  const second = await loadDailyTaskConfig({}, "a", fetchConfig);
   rejectFirst(new Error("first request failed"));
   await rejected;
-  await loadDailyTaskConfig(store, "cache-race-a", fetchConfig);
-  assert.equal(readsA, 2);
+  const third = await loadDailyTaskConfig({}, "a", fetchConfig);
+  assert.equal(third, second);
+  assert.equal(configReadsA, 2);
 });
 
-test("browser retries the same-origin CDN proxy when direct config fetch fails", async () => {
-  const store = {
-    async sendMessageWithPromise() {
-      return { dataBundleVer: "proxy-fallback-version" };
-    },
-  };
+test("browser retries the same-origin CDN proxy for both manifest and config", async () => {
   const originalFetch = globalThis.fetch;
   const hadWindow = Object.hasOwn(globalThis, "window");
   const originalWindow = globalThis.window;
@@ -220,12 +235,20 @@ test("browser retries the same-origin CDN proxy when direct config fetch fails",
       url.startsWith("https://xxz-xyzw-res.hortorgames.com")
     )
       return { ok: false, status: 403, json: async () => ({}) };
+    if (url === "/api/res/data/version.json")
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ version: "proxy-fallback-version" }),
+      };
     return { ok: true, status: 200, json: async () => officialConfig() };
   };
   try {
-    const config = await loadDailyTaskConfig(store, "proxy-fallback");
+    const config = await loadDailyTaskConfig();
     assert.equal(config.tasks.length, 3);
     assert.deepEqual(urls, [
+      "https://xxz-xyzw-res.hortorgames.com/data/version.json",
+      "/api/res/data/version.json",
       "https://xxz-xyzw-res.hortorgames.com/data/proxy-fallback-version/config.json",
       "/api/res/data/proxy-fallback-version/config.json",
     ]);
@@ -237,11 +260,6 @@ test("browser retries the same-origin CDN proxy when direct config fetch fails",
 });
 
 test("browser reports a clear error when both CDN paths are unreachable", async () => {
-  const store = {
-    async sendMessageWithPromise() {
-      return { dataBundleVer: "unreachable-version" };
-    },
-  };
   const originalFetch = globalThis.fetch;
   const hadWindow = Object.hasOwn(globalThis, "window");
   const originalWindow = globalThis.window;
@@ -251,7 +269,7 @@ test("browser reports a clear error when both CDN paths are unreachable", async 
   };
   try {
     await assert.rejects(
-      loadDailyTaskConfig(store, "unreachable"),
+      loadDailyTaskConfig(),
       /直连与同源代理 .* 均不可用/,
     );
   } finally {
@@ -259,97 +277,4 @@ test("browser reports a clear error when both CDN paths are unreachable", async 
     if (hadWindow) globalThis.window = originalWindow;
     else delete globalThis.window;
   }
-});
-
-test("config read failure reports the version and HTTP status for diagnosis", async () => {
-  const store = {
-    async sendMessageWithPromise() {
-      return { dataBundleVer: "http-status-version" };
-    },
-  };
-  await assert.rejects(
-    loadDailyTaskConfig(store, "http-status", async () => ({
-      ok: false,
-      status: 500,
-      json: async () => ({}),
-    })),
-    /官方任务配置读取失败 \(版本 http-status-version HTTP 500\)/,
-  );
-});
-
-test("a server version missing from the CDN falls back to the official manifest", async () => {
-  const store = {
-    async sendMessageWithPromise() {
-      return { dataBundleVer: "stale-server-version" };
-    },
-  };
-  const urls = [];
-  const fetchConfig = async (url) => {
-    urls.push(url);
-    if (url.endsWith("/data/stale-server-version/config.json"))
-      return { ok: false, status: 404, json: async () => ({}) };
-    if (url.endsWith("/data/version.json"))
-      return {
-        ok: true,
-        status: 200,
-        json: async () => ({ version: "manifest-version" }),
-      };
-    if (url.endsWith("/data/manifest-version/config.json"))
-      return { ok: true, status: 200, json: async () => officialConfig() };
-    throw new Error(`unexpected URL ${url}`);
-  };
-  const config = await loadDailyTaskConfig(store, "stale-server", fetchConfig);
-  assert.equal(config.tasks.length, 3);
-  assert.deepEqual(urls, [
-    "https://xxz-xyzw-res.hortorgames.com/data/stale-server-version/config.json",
-    "https://xxz-xyzw-res.hortorgames.com/data/version.json",
-    "https://xxz-xyzw-res.hortorgames.com/data/manifest-version/config.json",
-  ]);
-  // The fallback result is cached under the game-reported version, so the
-  // failing lookup is not repeated on the next run.
-  urls.length = 0;
-  assert.equal(await loadDailyTaskConfig(store, "stale-server", fetchConfig), config);
-  assert.deepEqual(urls, []);
-});
-
-test("a failed fallback reports both versions and the HTTP status", async () => {
-  const store = {
-    async sendMessageWithPromise() {
-      return { dataBundleVer: "broken-server-version" };
-    },
-  };
-  const fetchConfig = async (url) => {
-    if (url.endsWith("/data/version.json"))
-      return {
-        ok: true,
-        status: 200,
-        json: async () => ({ version: "broken-manifest-version" }),
-      };
-    return { ok: false, status: 404, json: async () => ({}) };
-  };
-  await assert.rejects(
-    loadDailyTaskConfig(store, "broken-server", fetchConfig),
-    /版本 broken-server-version → broken-manifest-version HTTP 404/,
-  );
-});
-
-test("an invalid official manifest cannot silently become the config version", async () => {
-  const store = {
-    async sendMessageWithPromise() {
-      return { dataBundleVer: "unsafe-server-version" };
-    },
-  };
-  const fetchConfig = async (url) => {
-    if (url.endsWith("/data/version.json"))
-      return {
-        ok: true,
-        status: 200,
-        json: async () => ({ version: "../invalid" }),
-      };
-    return { ok: false, status: 404, json: async () => ({}) };
-  };
-  await assert.rejects(
-    loadDailyTaskConfig(store, "unsafe-server", fetchConfig),
-    /官方版本清单未提供可用替代版本/,
-  );
 });
